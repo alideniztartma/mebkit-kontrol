@@ -1,0 +1,427 @@
+/*
+  ==========================================================================
+   MEBKİT Mobil Robot Platformu - Kontrol Merkezi Robot Yazılımı  v1.0
+  ==========================================================================
+   Bu yazılım Arduino Uno + MEBKİT motor sürücü kartı için yazılmıştır ve
+   bilgisayardaki "MEBKİT Kontrol Merkezi" uygulaması ile HM-10 Bluetooth
+   (BLE) modülü veya USB kablo üzerinden haberleşir.
+
+   Pin bağlantıları (Montaj Rehberi, Bağlantı Şeması sayfası):
+     Sol Motor   : M1A = D5 , M1B = D6
+     Sağ Motor   : M2A = D9 , M2B = D10
+     Ultrasonik  : TRIG = D8, ECHO = D7
+     Servo       : D11
+     Çizgi sens. : L = A0 , C = A1 , R = A2
+     Buton       : D12
+     Buzzer      : D13
+     Bluetooth   : HM-10 (motor sürücü kartındaki HM-10 soketi)
+
+   ÖNEMLİ:
+   * HM-10 donanım seri portuna (D0/D1) bağlıysa, Arduino'ya kod YÜKLERKEN
+     Bluetooth modülünü soketinden çıkarın, yükleme bitince geri takın.
+   * Kartınızda HM-10 soketi başka pinlere (ör. D2/D3) bağlıysa aşağıdaki
+     BT_USE_SOFTSERIAL ayarını 1 yapıp pinleri düzenleyin.
+   * Servo kütüphanesi (Servo.h) Timer1'i kullandığı için D9/D10 PWM'ini
+     (sağ motor) bozar. Bu yüzden servo burada yazılımsal darbe ile sürülür.
+
+   Haberleşme protokolü (her komut bir satır, '\n' ile biter):
+     M <sol> <sag>      Motor hızları (-255..255). Manuel moda geçer.
+     S                  Dur (manuel moda geçer)
+     V <aci>            Servo açısı (0..180, 90 = ileri)
+     U                  Tek mesafe ölçümü  -> "U,<cm>"
+     C <a0> <a1> <adim> Radar taraması     -> "C,<aci>,<cm>" ... "C,E"
+     B <frekans> <ms>   Buzzer
+     A <mod> <hiz>      Otonom mod: 0 Manuel, 1 Çizgi İzle, 2 Engelden Kaç, 3 Takip Et
+     T <ms>             Telemetri periyodu (0 = kapalı)
+     W <ms>             Güvenlik (watchdog) süresi
+     K <bayrak> <trim>  Ayar: bit0 Motor1 ters, bit1 Motor2 ters, bit2 sol/sağ değiş,
+                        bit3 servo ters, bit4 çizgi sensörü ters ; trim -40..40 (%)
+     P <n>              Ping -> "P,<n>"
+     I                  Bilgi -> "I,MEBKIT,1.0"
+   Telemetri:
+     T,<mesafe>,<cizgiBit>,<ortSol>,<ortSag>,<servo>,<mod>,<buton>,<dt_ms>
+  ==========================================================================
+*/
+
+#include <Arduino.h>
+
+// ======================= AYARLAR =========================================
+#define BT_USE_SOFTSERIAL 0     // 0: HM-10 donanım seri portta (D0/D1)  1: SoftwareSerial
+#define BT_RX_PIN 2             // SoftwareSerial kullanılırsa: Arduino RX (HM-10 TXD)
+#define BT_TX_PIN 3             // SoftwareSerial kullanılırsa: Arduino TX (HM-10 RXD)
+#define BT_BAUD 9600            // HM-10 varsayılan hızı
+
+#define BTN_ACTIVE_LOW 1        // Buton basılınca LOW okuyorsa 1, HIGH okuyorsa 0
+#define LINE_BLACK_HIGH 1       // Çizgi sensörü siyah çizgide HIGH veriyorsa 1
+
+const int SERVO_MIN_US = 544;   // 0 derece darbe genişliği
+const int SERVO_MAX_US = 2400;  // 180 derece darbe genişliği
+const int OBSTACLE_CM  = 25;    // Engelden kaç modunda dönüş mesafesi
+const int FOLLOW_CM    = 20;    // Takip modunda korunacak mesafe
+// =========================================================================
+
+#if BT_USE_SOFTSERIAL
+  #include <SoftwareSerial.h>
+  SoftwareSerial btSerial(BT_RX_PIN, BT_TX_PIN);
+  #define LINK btSerial
+#else
+  #define LINK Serial
+#endif
+
+const uint8_t PIN_M1A = 5, PIN_M1B = 6;    // Sol motor
+const uint8_t PIN_M2A = 9, PIN_M2B = 10;   // Sağ motor
+const uint8_t PIN_TRIG = 8, PIN_ECHO = 7;
+const uint8_t PIN_SERVO = 11;
+const uint8_t PIN_BTN = 12;
+const uint8_t PIN_BUZZ = 13;
+const uint8_t PIN_LINE_L = A0, PIN_LINE_C = A1, PIN_LINE_R = A2;
+
+enum { MODE_MANUAL = 0, MODE_LINE = 1, MODE_AVOID = 2, MODE_FOLLOW = 3 };
+
+// ---------------- Durum ----------------
+int curL = 0, curR = 0;               // mantıksal motor komutları
+uint8_t cfgFlags = 0;
+int cfgTrim = 0;
+uint8_t mode = MODE_MANUAL;
+int modeSpeed = 150;
+int servoAngle = 90;
+int lastDist = 0;
+unsigned long lastCmdMs = 0, lastTeleMs = 0, lastSonarMs = 0;
+unsigned int teleMs = 100, watchdogMs = 700;
+
+// telemetri ortalaması için birikimler
+long accL = 0, accR = 0;
+unsigned long accT = 0, lastAccMs = 0;
+
+// buton
+bool btnPrev = false;
+unsigned long btnChangeMs = 0;
+
+// çizgi izleme
+int8_t lastTurn = 0;
+
+// engelden kaçma durum makinesi
+enum { AV_FWD, AV_BACK, AV_TURN };
+uint8_t avState = AV_FWD;
+unsigned long avUntil = 0;
+
+char rxBuf[48];
+uint8_t rxLen = 0;
+
+// =========================================================================
+//  Motorlar
+// =========================================================================
+void driveOne(uint8_t pa, uint8_t pb, int spd) {
+  spd = constrain(spd, -255, 255);
+  if (spd > 0)      { analogWrite(pa, spd); digitalWrite(pb, LOW); }
+  else if (spd < 0) { digitalWrite(pa, LOW); analogWrite(pb, -spd); }
+  else              { digitalWrite(pa, LOW); digitalWrite(pb, LOW); }
+}
+
+void applyMotors() {
+  long l = curL, r = curR;
+  if (cfgTrim > 0)      l = l * (100 - cfgTrim) / 100;   // sol yavaşlat
+  else if (cfgTrim < 0) r = r * (100 + cfgTrim) / 100;   // sağ yavaşlat
+  if (cfgFlags & 4) { long t = l; l = r; r = t; }         // sol/sağ değiş
+  if (cfgFlags & 1) l = -l;                               // Motor 1 ters
+  if (cfgFlags & 2) r = -r;                               // Motor 2 ters
+  driveOne(PIN_M1A, PIN_M1B, (int)l);
+  driveOne(PIN_M2A, PIN_M2B, (int)r);
+}
+
+void accumulate() {
+  unsigned long now = millis();
+  unsigned long dt = now - lastAccMs;
+  lastAccMs = now;
+  accL += (long)curL * (long)dt;
+  accR += (long)curR * (long)dt;
+  accT += dt;
+}
+
+void setMotors(int l, int r) {
+  accumulate();                 // önceki hızın süresini kaydet
+  curL = constrain(l, -255, 255);
+  curR = constrain(r, -255, 255);
+  applyMotors();
+}
+
+// =========================================================================
+//  Sensörler
+// =========================================================================
+int readDistance() {
+  digitalWrite(PIN_TRIG, LOW);  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG, HIGH); delayMicroseconds(10);
+  digitalWrite(PIN_TRIG, LOW);
+  unsigned long d = pulseIn(PIN_ECHO, HIGH, 25000UL);
+  if (d == 0) return 0;             // yankı yok (menzil dışı)
+  int cm = (int)(d / 58UL);
+  if (cm > 400) return 0;
+  return cm;
+}
+
+int readDistanceMedian() {
+  int a = readDistance(); delay(8);
+  int b = readDistance(); delay(8);
+  int c = readDistance();
+  if (a > b) { int t = a; a = b; b = t; }
+  if (b > c) { int t = b; b = c; c = t; }
+  if (a > b) { int t = a; a = b; b = t; }
+  return b;
+}
+
+uint8_t readLine() {
+  bool inv = (cfgFlags & 16) != 0;
+  bool hi = LINE_BLACK_HIGH ? !inv : inv;
+  uint8_t l = digitalRead(PIN_LINE_L) == (hi ? HIGH : LOW);
+  uint8_t c = digitalRead(PIN_LINE_C) == (hi ? HIGH : LOW);
+  uint8_t r = digitalRead(PIN_LINE_R) == (hi ? HIGH : LOW);
+  return (l << 2) | (c << 1) | r;
+}
+
+bool buttonDown() {
+  bool v = digitalRead(PIN_BTN) == HIGH;
+  return BTN_ACTIVE_LOW ? !v : v;
+}
+
+// Yazılımsal servo: Timer1 (D9/D10 PWM) bozulmasın diye Servo.h kullanılmaz.
+void servoWrite(int angle) {
+  angle = constrain(angle, 0, 180);
+  int delta = abs(angle - servoAngle);
+  unsigned int ms = 120 + delta * 4;
+  int us = map(angle, 0, 180, SERVO_MIN_US, SERVO_MAX_US);
+  unsigned long t0 = millis();
+  while (millis() - t0 < ms) {
+    digitalWrite(PIN_SERVO, HIGH);
+    delayMicroseconds(us);
+    digitalWrite(PIN_SERVO, LOW);
+    delay(18);
+  }
+  servoAngle = angle;
+}
+
+// Servo ters takılıysa (bayrak bit3) sol/sağ açıları değiştir
+int physAngle(int logicalAngle) {
+  return (cfgFlags & 8) ? 180 - logicalAngle : logicalAngle;
+}
+
+int lookAt(int logicalAngle) {
+  servoWrite(physAngle(logicalAngle));
+  delay(60);
+  int d = readDistanceMedian();
+  return d == 0 ? 400 : d;
+}
+
+void beep(int f, int ms) { tone(PIN_BUZZ, f, ms); }
+
+// =========================================================================
+//  Radar taraması
+// =========================================================================
+void doScan(int a0, int a1, int step) {
+  mode = MODE_MANUAL;
+  setMotors(0, 0);
+  a0 = constrain(a0, 0, 180);
+  a1 = constrain(a1, 0, 180);
+  if (step < 2) step = 15;
+  if (a1 < a0) { int t = a0; a0 = a1; a1 = t; }
+  for (int a = a0; a <= a1; a += step) {
+    servoWrite(a);
+    delay(40);
+    int d = readDistanceMedian();
+    LINK.print(F("C,")); LINK.print(physAngle(a)); LINK.print(','); LINK.println(d);
+  }
+  servoWrite(physAngle(90));
+  LINK.println(F("C,E"));
+  lastCmdMs = millis();
+}
+
+// =========================================================================
+//  Otonom modlar
+// =========================================================================
+void setMode(int m, int spd) {
+  mode = constrain(m, 0, 3);
+  modeSpeed = constrain(spd, 60, 255);
+  avState = AV_FWD;
+  lastTurn = 0;
+  if (mode != MODE_LINE && servoAngle != 90) servoWrite(90);
+  setMotors(0, 0);
+}
+
+void runLine() {
+  uint8_t b = readLine();
+  bool L = b & 4, C = b & 2, R = b & 1;
+  int s = modeSpeed;
+  if (L && C && R)        { setMotors(s, s); }
+  else if (C && !L && !R) { setMotors(s, s); lastTurn = 0; }
+  else if (L && C)        { setMotors(s * 50 / 100, s);  lastTurn = -1; }
+  else if (R && C)        { setMotors(s, s * 50 / 100);  lastTurn = 1; }
+  else if (L)             { setMotors(0, s); lastTurn = -1; }
+  else if (R)             { setMotors(s, 0); lastTurn = 1; }
+  else {                  // çizgi kayboldu: son dönüş yönünde ara
+    if (lastTurn < 0)      setMotors(-s * 30 / 100, s * 80 / 100);
+    else if (lastTurn > 0) setMotors(s * 80 / 100, -s * 30 / 100);
+    else                   setMotors(s * 60 / 100, s * 60 / 100);
+  }
+}
+
+void runAvoid() {
+  unsigned long now = millis();
+  int s = modeSpeed;
+  switch (avState) {
+    case AV_FWD:
+      if (lastDist > 0 && lastDist < OBSTACLE_CM) {
+        setMotors(-s, -s);
+        avUntil = now + 300;
+        avState = AV_BACK;
+      } else setMotors(s, s);
+      break;
+    case AV_BACK:
+      if (now >= avUntil) {
+        setMotors(0, 0);
+        int dl = lookAt(160);
+        int dr = lookAt(20);
+        servoWrite(physAngle(90));
+        int dir = (dl >= dr) ? 1 : -1;        // 1 = sola dön
+        setMotors(-dir * s, dir * s);
+        avUntil = millis() + 350 + random(250);
+        avState = AV_TURN;
+      }
+      break;
+    case AV_TURN:
+      if (now >= avUntil) avState = AV_FWD;
+      break;
+  }
+}
+
+void runFollow() {
+  int d = lastDist;
+  if (d == 0 || d > 80) { setMotors(0, 0); return; }
+  int err = d - FOLLOW_CM;
+  int v = constrain(err * 8, -modeSpeed, modeSpeed);
+  if (abs(err) < 3) v = 0;
+  else if (v > 0 && v < 70) v = 70;
+  else if (v < 0 && v > -70) v = -70;
+  setMotors(v, v);
+}
+
+// =========================================================================
+//  Komutlar
+// =========================================================================
+void handleCommand(char* s) {
+  char cmd = toupper(s[0]);
+  long a[4] = {0, 0, 0, 0};
+  int n = 0;
+  char* p = s + 1;
+  while (*p && n < 4) {
+    while (*p == ' ' || *p == ',' || *p == '\t') p++;
+    if (!*p) break;
+    char* e;
+    long v = strtol(p, &e, 10);
+    if (e == p) break;
+    a[n++] = v;
+    p = e;
+  }
+  lastCmdMs = millis();
+
+  switch (cmd) {
+    case 'M': mode = MODE_MANUAL; setMotors((int)a[0], (int)a[1]); break;
+    case 'S': mode = MODE_MANUAL; setMotors(0, 0); break;
+    case 'V': servoWrite(physAngle((int)a[0])); break;
+    case 'U': LINK.print(F("U,")); LINK.println(readDistanceMedian()); break;
+    case 'C': doScan(n > 0 ? a[0] : 0, n > 1 ? a[1] : 180, n > 2 ? a[2] : 15); break;
+    case 'B': if (n > 0) beep((int)a[0], n > 1 ? (int)a[1] : 150); break;
+    case 'A': setMode((int)a[0], n > 1 ? (int)a[1] : modeSpeed); break;
+    case 'T': teleMs = (unsigned int)a[0]; break;
+    case 'W': watchdogMs = (unsigned int)max(200L, a[0]); break;
+    case 'K': cfgFlags = (uint8_t)a[0]; cfgTrim = constrain((int)a[1], -40, 40); applyMotors(); break;
+    case 'P': LINK.print(F("P,")); LINK.println(a[0]); break;
+    case 'I': LINK.println(F("I,MEBKIT,1.0")); break;
+    default:  LINK.println(F("E,CMD")); break;
+  }
+}
+
+void pollLink() {
+  while (LINK.available()) {
+    char c = LINK.read();
+    if (c == '\n' || c == '\r') {
+      if (rxLen) { rxBuf[rxLen] = 0; handleCommand(rxBuf); rxLen = 0; }
+    } else if (rxLen < sizeof(rxBuf) - 1) {
+      rxBuf[rxLen++] = c;
+    }
+  }
+}
+
+void sendTelemetry() {
+  accumulate();
+  int avgL = accT ? (int)(accL / (long)accT) : curL;
+  int avgR = accT ? (int)(accR / (long)accT) : curR;
+  int logicalServo = (cfgFlags & 8) ? 180 - servoAngle : servoAngle;
+  LINK.print('T');
+  LINK.print(','); LINK.print(lastDist);
+  LINK.print(','); LINK.print(readLine());
+  LINK.print(','); LINK.print(avgL);
+  LINK.print(','); LINK.print(avgR);
+  LINK.print(','); LINK.print(logicalServo);
+  LINK.print(','); LINK.print(mode);
+  LINK.print(','); LINK.print(buttonDown() ? 1 : 0);
+  LINK.print(','); LINK.println(accT);
+  accL = accR = 0; accT = 0;
+}
+
+// =========================================================================
+void setup() {
+  pinMode(PIN_M1A, OUTPUT); pinMode(PIN_M1B, OUTPUT);
+  pinMode(PIN_M2A, OUTPUT); pinMode(PIN_M2B, OUTPUT);
+  pinMode(PIN_TRIG, OUTPUT); pinMode(PIN_ECHO, INPUT);
+  pinMode(PIN_SERVO, OUTPUT);
+  pinMode(PIN_BUZZ, OUTPUT);
+  pinMode(PIN_BTN, BTN_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
+  pinMode(PIN_LINE_L, INPUT); pinMode(PIN_LINE_C, INPUT); pinMode(PIN_LINE_R, INPUT);
+  setMotors(0, 0);
+
+  LINK.begin(BT_BAUD);
+  randomSeed(analogRead(A3));
+  servoAngle = 0;
+  servoWrite(90);
+  beep(1800, 80); delay(120); beep(2400, 80);
+  LINK.println(F("I,MEBKIT,1.0"));
+  lastAccMs = millis();
+}
+
+void loop() {
+  unsigned long now = millis();
+  pollLink();
+
+  // Mesafe örnekleme (~20 Hz)
+  if (now - lastSonarMs >= 50) {
+    lastSonarMs = now;
+    lastDist = readDistance();
+  }
+
+  // Robot üzerindeki buton: acil durdurma
+  bool b = buttonDown();
+  if (b != btnPrev && now - btnChangeMs > 40) {
+    btnChangeMs = now;
+    btnPrev = b;
+    if (b) {
+      mode = MODE_MANUAL;
+      setMotors(0, 0);
+      beep(1200, 200);
+      LINK.println(F("E,BTN"));
+    }
+  }
+
+  switch (mode) {
+    case MODE_LINE:   runLine();   break;
+    case MODE_AVOID:  runAvoid();  break;
+    case MODE_FOLLOW: runFollow(); break;
+    default:
+      // Güvenlik: bağlantı koparsa robot durur
+      if ((curL || curR) && millis() - lastCmdMs > watchdogMs) setMotors(0, 0);
+      break;
+  }
+
+  if (teleMs && millis() - lastTeleMs >= teleMs) {
+    lastTeleMs = millis();
+    sendTelemetry();
+  }
+}

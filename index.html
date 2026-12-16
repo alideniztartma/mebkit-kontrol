@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MEBKİT Kontrol Merkezi</title>
+  <meta name="description" content="MEBKİT Mobil Robot Platformu için Bluetooth kontrol, haritalama ve navigasyon uygulaması">
+  <meta name="theme-color" content="#120e22">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="bg"></div>
+
+  <!-- ============ ÜST ÇUBUK ============ -->
+  <header class="top">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 48 48" fill="none">
+          <rect x="8" y="12" width="32" height="24" rx="8" fill="#1d1733" stroke="#b4f03c" stroke-width="2.5"/>
+          <circle cx="18" cy="24" r="4" fill="#22d3ee"/><circle cx="30" cy="24" r="4" fill="#22d3ee"/>
+          <path d="M24 12V6" stroke="#b4f03c" stroke-width="2.5" stroke-linecap="round"/><circle cx="24" cy="5" r="2.5" fill="#ff5ca0"/>
+          <rect x="3" y="20" width="5" height="10" rx="2" fill="#f5c518"/><rect x="40" y="20" width="5" height="10" rx="2" fill="#f5c518"/>
+        </svg>
+      </div>
+      <div>
+        <div class="title">MEBKİT <span>Kontrol Merkezi</span></div>
+        <div class="sub">Mobil Robot Platformu</div>
+      </div>
+    </div>
+
+    <div class="conn">
+      <div class="status off" id="connStatus"><span class="led"></span><span id="connText">Bağlı değil</span></div>
+      <button class="btn primary" id="btnBle"><i data-icon="bluetooth"></i>Bluetooth</button>
+      <button class="btn" id="btnSerial"><i data-icon="usb"></i>USB / COM</button>
+      <button class="btn" id="btnSim"><i data-icon="sim"></i>Simülatör</button>
+      <button class="btn danger hidden" id="btnDisconnect"><i data-icon="x"></i>Bağlantıyı kes</button>
+    </div>
+
+    <div class="top-right">
+      <div class="metric"><span>Gecikme</span><b id="mRtt">–</b></div>
+      <div class="metric"><span>Telemetri</span><b id="mRate">–</b></div>
+      <button class="icon-btn" id="btnHelp" title="Klavye kısayolları (?)"><i data-icon="keyboard"></i></button>
+      <button class="icon-btn" id="btnSettings" title="Ayarlar ve kalibrasyon"><i data-icon="settings"></i></button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ============ SOL SÜTUN ============ -->
+    <aside class="col left">
+      <section class="card">
+        <h3><i data-icon="gamepad"></i>Sürüş <span class="pill" id="driveSource">Klavye</span></h3>
+        <div class="drive">
+          <div class="keys">
+            <div></div><div class="key" data-k="KeyW"><b>W</b><small>↑</small></div><div></div>
+            <div class="key" data-k="KeyA"><b>A</b><small>←</small></div>
+            <div class="key" data-k="KeyS"><b>S</b><small>↓</small></div>
+            <div class="key" data-k="KeyD"><b>D</b><small>→</small></div>
+            <div class="key wide" data-k="ShiftLeft"><b>Shift</b><small>turbo</small></div>
+          </div>
+          <div class="joy" id="joy"><div class="ring"></div><div class="cross"></div><div class="knob"></div></div>
+        </div>
+        <div class="slider-row">
+          <label>Hız</label>
+          <input type="range" id="speed" min="60" max="255" step="5">
+          <b id="speedVal">180</b>
+        </div>
+        <div class="motors">
+          <div class="mbar"><span>Sol</span><div class="track"><div class="fill" id="barL"></div></div><b id="valL">0</b></div>
+          <div class="mbar"><span>Sağ</span><div class="track"><div class="fill" id="barR"></div></div><b id="valR">0</b></div>
+        </div>
+        <div class="row-btns">
+          <button class="btn big danger" id="btnStop"><i data-icon="stop"></i>DUR<kbd>Boşluk</kbd></button>
+          <button class="btn big" id="btnHorn"><i data-icon="horn"></i>Korna<kbd>H</kbd></button>
+        </div>
+        <div class="toggles">
+          <label class="sw"><input type="checkbox" data-setting="smooth"><span></span>Yumuşak hızlanma</label>
+          <label class="sw"><input type="checkbox" data-setting="autoBrake"><span></span>Çarpışma freni</label>
+        </div>
+        <div class="brake-warn" id="brakeWarn"><i data-icon="shield"></i>Önde engel — ileri hareket engellendi</div>
+      </section>
+
+      <section class="card">
+        <h3><i data-icon="zap"></i>Otonom Modlar <span class="hint">robotta çalışır</span></h3>
+        <div class="modes">
+          <button class="mode" data-mode="0"><i data-icon="manual"></i><span>Manuel</span><kbd>1</kbd></button>
+          <button class="mode" data-mode="1"><i data-icon="line"></i><span>Çizgi İzle</span><kbd>2</kbd></button>
+          <button class="mode" data-mode="2"><i data-icon="shield"></i><span>Engelden Kaç</span><kbd>3</kbd></button>
+          <button class="mode" data-mode="3"><i data-icon="follow"></i><span>Takip Et</span><kbd>4</kbd></button>
+        </div>
+        <div class="slider-row">
+          <label>Mod hızı</label>
+          <input type="range" min="80" max="255" step="5" data-setting="modeSpeed">
+          <b data-setting-val="modeSpeed"></b>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3><i data-icon="radar"></i>Sonar Radar</h3>
+        <canvas id="radar" class="radar"></canvas>
+        <div class="slider-row">
+          <label>Servo</label>
+          <input type="range" id="servo" min="0" max="180" step="5" value="90">
+          <b id="servoVal">90°</b>
+        </div>
+        <div class="row-btns">
+          <button class="btn" id="btnScan"><i data-icon="radar"></i>Çevreyi Tara<kbd>R</kbd></button>
+          <button class="btn" id="btnCenterServo"><i data-icon="crosshair"></i>Ortala</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- ============ HARİTA ============ -->
+    <section class="card map-wrap">
+      <canvas id="map"></canvas>
+
+      <div class="map-tools glass">
+        <button class="tool" data-tool="goto" title="Git: haritaya tıkla, robot oraya gitsin (sağ tık her zaman 'git')"><i data-icon="target"></i><span>Git</span></button>
+        <button class="tool" data-tool="route" title="Rota: sırayla gidilecek noktalar ekle"><i data-icon="route"></i><span>Rota</span></button>
+        <button class="tool" data-tool="wall" title="Engel çiz: bildiğin engelleri haritaya işle"><i data-icon="wall"></i><span>Engel</span></button>
+        <button class="tool" data-tool="erase" title="Silgi: yanlış engelleri temizle"><i data-icon="eraser"></i><span>Silgi</span></button>
+        <button class="tool" data-tool="home" title="Ev noktasını belirle"><i data-icon="home"></i><span>Ev</span></button>
+        <button class="tool" data-tool="pan" title="Sadece gezin"><i data-icon="hand"></i><span>Gez</span></button>
+      </div>
+
+      <div class="map-view glass">
+        <button class="icon-btn sm" id="zoomIn" title="Yakınlaştır (+)"><i data-icon="plus"></i></button>
+        <button class="icon-btn sm" id="zoomOut" title="Uzaklaştır (−)"><i data-icon="minus"></i></button>
+        <button class="icon-btn sm" id="btnFollow" title="Robotu takip et (F)"><i data-icon="focus"></i></button>
+        <button class="icon-btn sm" id="btnFit" title="Tümünü göster"><i data-icon="layers"></i></button>
+      </div>
+
+      <div class="map-actions glass">
+        <button class="btn sm" id="btnGoHome" title="G"><i data-icon="home"></i>Eve Dön</button>
+        <button class="btn sm accent" id="btnExplore" title="Otomatik keşif ile haritayı çıkar"><i data-icon="explore"></i>Otomatik Keşif</button>
+        <span class="sep"></span>
+        <button class="btn sm" id="btnResetPose" title="Robotu ev noktasına geri koyduysan konumu sıfırla"><i data-icon="reset"></i>Konumu Sıfırla</button>
+        <button class="icon-btn sm" id="btnClearMap" title="Haritayı temizle"><i data-icon="trash"></i></button>
+        <span class="sep"></span>
+        <button class="icon-btn sm" id="btnSaveMap" title="Haritayı dosyaya kaydet"><i data-icon="save"></i></button>
+        <button class="icon-btn sm" id="btnLoadMap" title="Harita dosyası yükle"><i data-icon="upload"></i></button>
+        <button class="icon-btn sm" id="btnPng" title="Görüntü olarak kaydet (PNG)"><i data-icon="image"></i></button>
+      </div>
+
+      <div class="route-panel glass hidden" id="routePanel">
+        <div class="rp-title"><i data-icon="route"></i>Rota <b id="wpCount">0</b> nokta</div>
+        <button class="btn sm accent" id="btnRunRoute"><i data-icon="play"></i>Başlat</button>
+        <label class="sw small"><input type="checkbox" id="chkPatrol"><span></span>Devriye (tekrarla)</label>
+        <button class="btn sm" id="btnUndoWp" title="Son noktayı sil">Geri al</button>
+        <button class="btn sm" id="btnClearWp"><i data-icon="trash"></i></button>
+      </div>
+
+      <div class="nav-status glass hidden" id="navStatus">
+        <div class="ns-icon"><i data-icon="compass"></i></div>
+        <div class="ns-text"><b id="navTitle">Hedefe gidiliyor</b><span id="navSub"></span></div>
+        <button class="btn sm danger" id="btnCancelNav"><i data-icon="x"></i>İptal<kbd>Esc</kbd></button>
+      </div>
+
+      <div class="coords" id="coords"></div>
+      <div class="legend">
+        <span><i class="sw-occ"></i>Engel</span><span><i class="sw-free"></i>Boş alan</span><span><i class="sw-trail"></i>Robotun izi</span><span><i class="sw-path"></i>Planlanan yol</span>
+      </div>
+
+      <div class="map-empty glass" id="mapEmpty">
+        <div class="me-title">Robot bağlı değil</div>
+        <p>MEBKİT robotuna Bluetooth (HM-10) ile bağlan, ya da robot olmadan denemek için simülatörü başlat.</p>
+        <div class="row-btns">
+          <button class="btn primary" data-act="ble"><i data-icon="bluetooth"></i>Bluetooth ile bağlan</button>
+          <button class="btn" data-act="sim"><i data-icon="sim"></i>Simülatörü başlat</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SAĞ SÜTUN ============ -->
+    <aside class="col right">
+      <section class="card">
+        <h3><i data-icon="gauge"></i>Telemetri <span class="pill" id="modePill">Manuel</span></h3>
+        <div class="tele-top">
+          <div class="gauge">
+            <svg viewBox="0 0 120 100">
+              <defs>
+                <linearGradient id="gGrad" x1="0" x2="1">
+                  <stop offset="0" stop-color="#ff4d6d"/><stop offset=".35" stop-color="#f5c518"/><stop offset="1" stop-color="#b4f03c"/>
+                </linearGradient>
+              </defs>
+              <path class="g-bg" d="M 18 82 A 48 48 0 1 1 102 82"/>
+              <path class="g-val" id="gaugeArc" d="M 18 82 A 48 48 0 1 1 102 82" stroke="url(#gGrad)"/>
+            </svg>
+            <div class="g-text"><b id="distVal">–</b><span>cm önde</span></div>
+          </div>
+          <div class="line-box">
+            <div class="lb-title">Çizgi sensörü</div>
+            <div class="ls-row"><div class="ls" id="lsL">L</div><div class="ls" id="lsC">C</div><div class="ls" id="lsR">R</div></div>
+            <div class="lb-title mt">Robot butonu</div>
+            <div class="btn-ind" id="btnInd">bırakıldı</div>
+          </div>
+        </div>
+        <div class="stats">
+          <div><span>X</span><b id="stX">0</b><em>cm</em></div>
+          <div><span>Y</span><b id="stY">0</b><em>cm</em></div>
+          <div><span>Yön</span><b id="stTh">0</b><em>°</em></div>
+          <div><span>Hız</span><b id="stV">0</b><em>cm/sn</em></div>
+          <div><span>Toplam yol</span><b id="stOdo">0</b><em>m</em></div>
+          <div><span>Harita</span><b id="stCells">0</b><em>hücre</em></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3><i data-icon="rec"></i>Hareket Makroları</h3>
+        <div class="row-btns">
+          <button class="btn" id="btnRec"><i data-icon="rec"></i><span>Kaydı Başlat</span></button>
+        </div>
+        <ul class="macro-list" id="macroList"></ul>
+      </section>
+
+      <section class="card console">
+        <h3><i data-icon="terminal"></i>Konsol
+          <label class="sw small right"><input type="checkbox" id="showTele"><span></span>Telemetriyi göster</label>
+        </h3>
+        <div class="log" id="log"></div>
+        <form id="cmdForm" class="cmd">
+          <input id="cmdInput" placeholder="Komut gönder (ör. B 2000 300)" autocomplete="off" spellcheck="false">
+          <button class="btn sm" type="submit">Gönder</button>
+        </form>
+      </section>
+    </aside>
+  </main>
+
+  <div class="toasts" id="toasts"></div>
+
+  <!-- ============ AYARLAR ============ -->
+  <div class="modal hidden" id="settingsModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2><i data-icon="settings"></i>Ayarlar</h2>
+        <div class="tabs">
+          <button class="tab active" data-tab="tabSettings">Ayarlar</button>
+          <button class="tab" data-tab="tabCalib">Kalibrasyon</button>
+          <button class="tab" data-tab="tabFirmware">Robot Yazılımı</button>
+        </div>
+        <button class="icon-btn" data-close><i data-icon="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="tab-pane active" id="tabSettings"></div>
+
+        <div class="tab-pane" id="tabCalib">
+          <p class="lead">Robotun nereye gittiğini doğru hesaplayabilmek için (odometri) birkaç basit ölçüm yap. Robotu düz ve boş bir zemine koy, yanına bir cetvel / metre al.</p>
+          <div class="calib">
+            <div class="cstep">
+              <div class="cnum">1</div>
+              <div class="cbody">
+                <h4>Düz gitme (trim)</h4>
+                <p>Robot 2 saniye düz ileri gider. Sağa kayıyorsa trimi artır, sola kayıyorsa azalt; düz gidene kadar tekrarla.</p>
+                <div class="slider-row"><label>Trim</label><input type="range" min="-30" max="30" step="1" data-setting="trim"><b data-setting-val="trim"></b></div>
+                <button class="btn" data-calib="straight"><i data-icon="play"></i>2 sn ileri git</button>
+              </div>
+            </div>
+            <div class="cstep">
+              <div class="cnum">2</div>
+              <div class="cbody">
+                <h4>Ölü bölge</h4>
+                <p>Robotun hızı yavaşça artırılır. Tekerlekler dönmeye başladığı anda “Hareket etti!” butonuna bas.</p>
+                <div class="row-btns">
+                  <button class="btn" data-calib="deadStart"><i data-icon="play"></i>Yavaşça hızlan</button>
+                  <button class="btn accent" data-calib="deadMark">Hareket etti!</button>
+                  <b class="cval" id="calDead"></b>
+                </div>
+              </div>
+            </div>
+            <div class="cstep">
+              <div class="cnum">3</div>
+              <div class="cbody">
+                <h4>Hız</h4>
+                <p>Robot 1,5 saniye PWM 200 ile ileri gider. Gittiği mesafeyi ölç ve yaz.</p>
+                <div class="row-btns">
+                  <button class="btn" data-calib="speedRun"><i data-icon="play"></i>1,5 sn ileri git</button>
+                  <input class="inp" type="number" id="calDist" placeholder="cm" min="1">
+                  <button class="btn accent" data-calib="speedCalc">Hesapla</button>
+                  <b class="cval" id="calSpeedRes"></b>
+                </div>
+              </div>
+            </div>
+            <div class="cstep">
+              <div class="cnum">4</div>
+              <div class="cbody">
+                <h4>Dönüş</h4>
+                <p>Robot 1,5 saniye PWM 170 ile sola (saat yönünün tersine) döner. Kaç derece döndüğünü yaz (1 tur = 360).</p>
+                <div class="row-btns">
+                  <button class="btn" data-calib="turnRun"><i data-icon="play"></i>1,5 sn dön</button>
+                  <input class="inp" type="number" id="calDeg" placeholder="derece" min="1">
+                  <button class="btn accent" data-calib="turnCalc">Hesapla</button>
+                  <b class="cval" id="calTurnRes"></b>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-pane" id="tabFirmware">
+          <p class="lead">Bu uygulama robotla özel bir komut protokolüyle konuşur. Robota bir kere aşağıdaki yazılımı yüklemen yeterli.</p>
+          <ol class="steps">
+            <li><b>Arduino IDE</b>’yi aç, <code>firmware/mebkit_robot/mebkit_robot.ino</code> dosyasını aç. <a class="link" href="firmware/mebkit_robot/mebkit_robot.ino" download>Dosyayı indir</a></li>
+            <li>Kart olarak <b>Arduino Uno</b>, doğru COM portunu seç.</li>
+            <li><b>HM-10 Bluetooth modülünü soketinden çıkar</b> (D0/D1’i kullandığı için yüklemeyi engeller), sonra <b>Yükle</b>’ye bas.</li>
+            <li>Yükleme bitince modülü geri tak, motor sürücü ve güç devresi anahtarlarını aç.</li>
+            <li>Bu uygulamada <b>Bluetooth</b> butonuna bas, listeden <b>HMSoft / MLT-BT05 / BT05</b> gibi görünen cihazı seç.</li>
+          </ol>
+          <div class="pin-table">
+            <div><span>Sol motor</span><b>D5 / D6</b></div>
+            <div><span>Sağ motor</span><b>D9 / D10</b></div>
+            <div><span>Ultrasonik</span><b>TRIG D8 · ECHO D7</b></div>
+            <div><span>Servo</span><b>D11</b></div>
+            <div><span>Çizgi sensörü</span><b>A0 · A1 · A2</b></div>
+            <div><span>Buton / Buzzer</span><b>D12 / D13</b></div>
+            <div><span>Bluetooth</span><b>HM-10 (BLE) · 9600 baud</b></div>
+          </div>
+          <p class="note">Robot ileri yerine geri gidiyorsa veya yerinde dönüyorsa yazılımı değiştirmene gerek yok: <b>Ayarlar → Motorlar</b> bölümünden motor yönlerini ters çevir. Ayarlar her bağlantıda robota otomatik gönderilir.</p>
+          <p class="note">Bilgisayarında Bluetooth yoksa robotu USB kablosuyla bağlayıp <b>USB / COM</b> ile de kontrol edebilirsin (aynı protokol). HC-05/HC-06 gibi klasik Bluetooth modülleri eşleştirildikten sonra COM portu olarak görünür; onlar için de <b>USB / COM</b> kullan.</p>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="btnResetSettings"><i data-icon="reset"></i>Varsayılanlara dön</button>
+        <button class="btn primary" data-close>Tamam</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ YARDIM ============ -->
+  <div class="modal hidden" id="helpModal">
+    <div class="modal-box narrow">
+      <div class="modal-head">
+        <h2><i data-icon="keyboard"></i>Klavye Kısayolları</h2>
+        <button class="icon-btn" data-close><i data-icon="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="kb-grid">
+          <div><kbd>W</kbd><kbd>↑</kbd></div><span>İleri</span>
+          <div><kbd>S</kbd><kbd>↓</kbd></div><span>Geri</span>
+          <div><kbd>A</kbd><kbd>←</kbd></div><span>Sola dön</span>
+          <div><kbd>D</kbd><kbd>→</kbd></div><span>Sağa dön</span>
+          <div><kbd>Shift</kbd></div><span>Turbo (basılı tut)</span>
+          <div><kbd>Boşluk</kbd></div><span>Acil dur (her şeyi iptal eder)</span>
+          <div><kbd>Z</kbd><kbd>X</kbd></div><span>Hızı azalt / artır</span>
+          <div><kbd>Q</kbd><kbd>E</kbd></div><span>Sensörü sola / sağa çevir</span>
+          <div><kbd>R</kbd></div><span>Çevreyi tara (radar)</span>
+          <div><kbd>H</kbd></div><span>Korna</span>
+          <div><kbd>1</kbd>–<kbd>4</kbd></div><span>Manuel / Çizgi İzle / Engelden Kaç / Takip Et</span>
+          <div><kbd>G</kbd></div><span>Eve dön</span>
+          <div><kbd>F</kbd></div><span>Haritada robotu takip et</span>
+          <div><kbd>+</kbd><kbd>−</kbd></div><span>Haritayı yakınlaştır / uzaklaştır</span>
+          <div><kbd>Esc</kbd></div><span>Navigasyonu / makroyu iptal et</span>
+          <div><kbd>Sağ tık</kbd></div><span>Haritada tıklanan yere git</span>
+        </div>
+        <p class="note">Oyun kolu (gamepad) da desteklenir: sol çubuk sürüş, A korna, B dur, X tarama, sağ tetik turbo.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/util.js"></script>
+  <script src="js/links.js"></script>
+  <script src="js/sim.js"></script>
+  <script src="js/grid.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/widgets.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

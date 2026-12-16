@@ -1,0 +1,13 @@
+{
+  "name": "MEBKİT Kontrol Merkezi",
+  "short_name": "MEBKİT",
+  "description": "MEBKİT Mobil Robot Platformu için Bluetooth kontrol, haritalama ve navigasyon",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0916",
+  "theme_color": "#120e22",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
