@@ -34,6 +34,17 @@ MEBKİT Mobil Robot Platformu (Arduino Uno + MEBKİT motor sürücü kartı + HM
 | **Kayıt** | Haritayı JSON olarak kaydet / yükle, PNG resmi olarak dışa aktar, otomatik kaydetme |
 | **Konsol** | Robota ham komut gönder, gelen veriyi izle |
 
+## Android uygulaması (APK)
+
+Telefonda Bluetooth'u en sağlam şekilde kullanmak için APK sürümünü kullan (tarayıcı gerekmez).
+
+1. Repoda **Releases → "MEBKİT Kontrol (Android APK)"** sayfasından `MEBKIT-Kontrol.apk` dosyasını telefona indir.
+2. Aç ve kur (Android "bilinmeyen kaynaklardan yükleme" izni isteyebilir).
+3. İlk açılışta Bluetooth ve konum izinlerini ver (Android, Bluetooth cihaz taraması için konum izni ister).
+4. **Bluetooth** butonuna bas, listeden HM-10 modülünü seç.
+
+APK'yı kendin derlemek istersen: `npm install && npm run build:web && npx cap sync android && cd android && ./gradlew assembleDebug` (JDK 21 ve Android SDK gerekir). Her `main` push'unda GitHub Actions APK'yı otomatik derler.
+
 ## Önemli notlar
 
 - **HM-10 bir BLE (Bluetooth Low Energy) modülüdür**; Windows’ta COM portu olarak görünmez. Bu yüzden uygulama tarayıcının Web Bluetooth özelliğini kullanır (Chrome / Edge, Windows 10/11 ve macOS’ta çalışır; Linux’ta `chrome://flags` içinden *Experimental Web Platform features* açılması gerekebilir).

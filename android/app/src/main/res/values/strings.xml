@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MEBKİT Kontrol</string>
+    <string name="title_activity_main">MEBKİT Kontrol</string>
+    <string name="package_name">tr.mebkit.kontrol</string>
+    <string name="custom_url_scheme">tr.mebkit.kontrol</string>
+</resources>

@@ -1,0 +1,45 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Bağımlılıkları kur
+        run: npm ci
+      - name: Web dosyalarını hazırla ve Android projesine aktar
+        run: npm run build:web && npx cap sync android
+      - name: APK derle
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: APK dosyasını adlandır
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk MEBKIT-Kontrol.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MEBKIT-Kontrol-apk
+          path: MEBKIT-Kontrol.apk
+      - name: Release olarak yayınla (telefondan indirmek için)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk-latest --cleanup-tag --yes || true
+          gh release create apk-latest MEBKIT-Kontrol.apk \
+            --title "MEBKİT Kontrol (Android APK)" \
+            --notes "Son sürüm. Telefondan indirip kurun. Kurulum için 'bilinmeyen kaynaklardan yükleme' iznini verin." \
+            --target "${{ github.sha }}"

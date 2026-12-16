@@ -2,3 +2,10 @@ __pycache__/
 *.pyc
 .DS_Store
 *.zip
+node_modules/
+www/
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/capacitor-cordova-android-plugins/

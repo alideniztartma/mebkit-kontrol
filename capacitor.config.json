@@ -1,0 +1,7 @@
+{
+  "appId": "tr.mebkit.kontrol",
+  "appName": "MEBKİT Kontrol",
+  "webDir": "www",
+  "android": { "allowMixedContent": false },
+  "backgroundColor": "#0b0916"
+}

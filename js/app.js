@@ -65,7 +65,7 @@
       this._last = performance.now();
       requestAnimationFrame((t) => this._frame(t));
       this.log('MEBKİT Kontrol Merkezi hazır. Robota bağlanmak için Bluetooth’a bas.', 'sys');
-      if (!MK.BleLink.supported()) this.log('Bu tarayıcı Web Bluetooth desteklemiyor — Google Chrome veya Microsoft Edge kullanın.', 'err');
+      if (!MK.CapBleLink.supported() && !MK.BleLink.supported()) this.log('Bluetooth kullanılamıyor: Web Bluetooth yok. Android’de APK uygulamasını kullanın; bilgisayarda sayfayı https:// ya da localhost üzerinden Chrome/Edge ile açın.', 'err');
     }
 
     /* ======================= BAĞLANTI ======================= */
@@ -73,14 +73,15 @@
       if (this.link) await this.disconnect(true);
       let link;
       if (kind === 'ble') {
-        if (!MK.BleLink.supported()) {
-          toast('Bu tarayıcı Bluetooth desteklemiyor. Google Chrome veya Microsoft Edge ile açın.', 'err', 6000);
+        if (MK.CapBleLink.supported()) link = new MK.CapBleLink();
+        else if (MK.BleLink.supported()) link = new MK.BleLink({ allDevices: S.get('bleAllDevices') });
+        else {
+          toast('Bluetooth kullanılamıyor. Android’de APK uygulamasını, bilgisayarda https:// veya localhost üzerinden Chrome/Edge’i kullanın.', 'err', 7000);
           return;
         }
-        link = new MK.BleLink({ allDevices: S.get('bleAllDevices') });
       } else if (kind === 'serial') {
         if (!MK.SerialLink.supported()) {
-          toast('Bu tarayıcı Web Serial desteklemiyor. Google Chrome veya Microsoft Edge ile açın.', 'err', 6000);
+          toast('USB/COM bağlantısı bu cihazda yok (telefonda Bluetooth’u kullanın; bilgisayarda Chrome veya Edge gerekir).', 'err', 6000);
           return;
         }
         link = new MK.SerialLink({ baud: S.get('serialBaud') });

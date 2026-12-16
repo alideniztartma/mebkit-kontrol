@@ -128,6 +128,62 @@
     }
   }
 
+
+  /* ---------- Android uygulaması: yerel Bluetooth LE (Capacitor) ---------- */
+  const SVC128 = '0000ffe0-0000-1000-8000-00805f9b34fb';
+  const CHR128 = '0000ffe1-0000-1000-8000-00805f9b34fb';
+  class CapBleLink extends Link {
+    constructor(opts = {}) { super(); this.kind = 'ble'; this.label = 'Bluetooth (BLE)'; this.opts = opts; this.dec = new TextDecoder(); }
+    static supported() { return !!(window.MKNative && window.MKNative.isNative()); }
+    get ble() { return window.MKNative.BleClient; }
+    async connect() {
+      await this.ble.initialize();
+      let ok = true;
+      try { ok = await this.ble.isEnabled(); } catch (e) { /* bazı cihazlarda desteklenmez */ }
+      if (!ok) throw new Error('Telefonun Bluetooth\'u kapalı. Açıp tekrar deneyin.');
+      const dev = await this.ble.requestDevice({ optionalServices: [SVC128] });
+      this.deviceId = dev.deviceId;
+      this.name = dev.name || 'BLE cihazı';
+      await this._open();
+    }
+    async _open() {
+      await this.ble.connect(this.deviceId, () => this._onGattDisconnect());
+      await this.ble.startNotifications(this.deviceId, SVC128, CHR128, (dv) => {
+        this._onText(this.dec.decode(dv, { stream: true }));
+      });
+      this.connected = true;
+      this._closeEmitted = false;
+      this.emit('open');
+    }
+    async _write(s) {
+      const data = enc.encode(s);
+      for (let i = 0; i < data.length; i += 20) {
+        const chunk = new DataView(data.slice(i, i + 20).buffer);
+        await this.ble.writeWithoutResponse(this.deviceId, SVC128, CHR128, chunk);
+      }
+    }
+    _onGattDisconnect() {
+      if (this.manualClose || !this.connected) { this._closed(); return; }
+      this.connected = false;
+      this.queue = [];
+      this.emit('lost');
+      this._reconnect();
+    }
+    async _reconnect() {
+      for (let i = 1; i <= 5 && !this.manualClose; i++) {
+        this.emit('reconnecting', i);
+        await MK.sleep(800 * i);
+        try { await this._open(); return; } catch (e) { /* tekrar dene */ }
+      }
+      this._closed();
+    }
+    async disconnect() {
+      this.manualClose = true;
+      try { await this.ble.disconnect(this.deviceId); } catch (e) { /* yok say */ }
+      this._closed();
+    }
+  }
+
   /* ---------- USB kablo veya klasik Bluetooth COM portu (Web Serial) ---------- */
   class SerialLink extends Link {
     constructor(opts = {}) { super(); this.kind = 'serial'; this.label = 'USB / COM'; this.baud = opts.baud || 9600; }
@@ -203,6 +259,7 @@
   }
 
   MK.BleLink = BleLink;
+  MK.CapBleLink = CapBleLink;
   MK.SerialLink = SerialLink;
   MK.SimLink = SimLink;
 })(window.MK);
