@@ -136,8 +136,10 @@
       $('#btnDisconnect').classList.remove('hidden');
       $('#mapEmpty').classList.add('hidden');
       $$('#btnBle,#btnSerial,#btnSim').forEach((b) => b.classList.toggle('on', b.dataset.kind === this.link.kind));
+      if (this.sheet === 'connect') this.openSheet(null);
     }
     _onClose() {
+      this._sonarWarned = false; this._sonarZeroSince = 0;
       this.connected = false;
       this.link = null;
       this._stopAutomation();
@@ -159,7 +161,7 @@
 
     _setStatus(cls, text) {
       const el = $('#connStatus');
-      el.className = 'status ' + cls;
+      el.className = 'chip status ' + cls;
       $('#connText').textContent = text;
     }
 
@@ -176,6 +178,16 @@
           this._mapSensor();
           if (this.tele.mode !== this.mode && !this._modePending) { this.mode = this.tele.mode; this._renderMode(); }
           this.teleCount++;
+          // sonar hiç yankı vermiyorsa kullanıcıyı bir kez uyar
+          if (this.tele.dist > 0) this._sonarZeroSince = 0;
+          else if (!this._sonarWarned && !this.isSim) {
+            this._sonarZeroSince = this._sonarZeroSince || now;
+            if (now - this._sonarZeroSince > 6000) {
+              this._sonarWarned = true;
+              toast('Mesafe sensöründen ses gelmiyor. TRIG→D8, ECHO→D7, VCC→5V, GND bağlantılarını kontrol et ve robot yazılımının güncel olduğundan emin ol.', 'warn', 9000);
+              this.log('Sonar yankı almıyor (mesafe sürekli 0).', 'err');
+            }
+          }
           this.radar.live = { a: this.tele.servo, d: this.tele.dist };
           if (!this.scanning) $('#servoVal').textContent = this.tele.servo + '°';
           if ($('#showTele').checked) this.log(line, 'rx');
@@ -758,15 +770,6 @@
       $('#servo').oninput = (e) => this.setServo(+e.target.value);
       $$('.mode').forEach((b) => (b.onclick = () => this.setMode(+b.dataset.mode)));
 
-      // ekrandaki tuşlar
-      $$('.key').forEach((k) => {
-        const code = k.dataset.k;
-        const down = (e) => { e.preventDefault(); k.setPointerCapture && k.setPointerCapture(e.pointerId); this.keys.add(code); this._renderKeys(); };
-        const up = () => { this.keys.delete(code); this._renderKeys(); };
-        k.addEventListener('pointerdown', down);
-        k.addEventListener('pointerup', up);
-        k.addEventListener('pointercancel', up);
-      });
       const joy = new MK.Joystick($('#joy'));
       joy.on('change', (x, y) => { this.joyVec = { x, y, active: joy.active }; });
 
@@ -786,6 +789,15 @@
       // modallar
       $('#btnSettings').onclick = () => this._openModal('settingsModal');
       $('#btnHelp').onclick = () => this._openModal('helpModal');
+      $('#btnSettings2').onclick = () => this._openModal('settingsModal');
+      $('#btnHelp2').onclick = () => this._openModal('helpModal');
+      // alt paneller
+      $$('.tb[data-sheet]').forEach((b) => (b.onclick = () => {
+        const n = b.dataset.sheet;
+        this.openSheet(n === 'drive' || n === this.sheet ? null : n);
+      }));
+      $$('[data-sheet-close]').forEach((b) => (b.onclick = () => this.openSheet(null)));
+      $('#connStatus').onclick = () => this.openSheet(this.sheet === 'connect' ? null : 'connect');
       $$('[data-close]').forEach((b) => (b.onclick = () => this._closeModals()));
       $$('.modal').forEach((m) => m.addEventListener('pointerdown', (e) => { if (e.target === m) this._closeModals(); }));
       $$('.tab').forEach((t) => (t.onclick = () => {
@@ -829,6 +841,14 @@
       window.addEventListener('beforeunload', () => { if (this.connected) this.send('S'); this._autosave(true); });
       this._renderMode();
     }
+    openSheet(name) {
+      this.sheet = name || null;
+      $$('.sheet').forEach((sh) => sh.classList.toggle('open', sh.id === 'sheet-' + name));
+      $$('.tb[data-sheet]').forEach((b) => b.classList.toggle('active', b.dataset.sheet === (name || 'drive')));
+      $('#app').classList.toggle('sheet-open', !!name);
+      this.keys.clear();
+      if (this.joyVec) this.joyVec = { x: 0, y: 0, active: false };
+    }
     _bindSettingEl(el) {
       const k = el.dataset.setting;
       this._syncSettingEl(el);
@@ -846,7 +866,7 @@
     }
     _bindMap() {
       const m = this.map;
-      this._setTool('goto');
+      this._setTool(matchMedia('(pointer: coarse)').matches ? 'pan' : 'goto');
       $$('.tool').forEach((b) => (b.onclick = () => this._setTool(b.dataset.tool)));
       m.on('goto', (x, y) => { this._stopAutomation(); this.goTo(x, y); });
       m.on('waypoint', (x, y) => { this.waypoints.push({ x, y }); this._renderRoute(); });
@@ -876,23 +896,17 @@
     _renderExplore() {
       const b = $('#btnExplore');
       b.classList.toggle('on', this.exploring);
-      b.lastChild.textContent = this.exploring ? 'Keşfi Durdur' : 'Otomatik Keşif';
+      b.querySelector('span').textContent = this.exploring ? 'Keşfi durdur' : 'Otomatik keşif';
     }
     _renderMode() {
       $$('.mode').forEach((b) => b.classList.toggle('active', +b.dataset.mode === this.mode));
     }
-    _renderKeys() {
-      $$('.key').forEach((k) => {
-        const c = k.dataset.k;
-        const alt = { KeyW: 'ArrowUp', KeyS: 'ArrowDown', KeyA: 'ArrowLeft', KeyD: 'ArrowRight', ShiftLeft: 'ShiftRight' }[c];
-        k.classList.toggle('down', this.keys.has(c) || this.keys.has(alt));
-      });
-    }
+    _renderKeys() {}
     _renderMacros() {
       const ul = $('#macroList');
       const rb = $('#btnRec');
       rb.classList.toggle('rec-on', !!this.recording);
-      rb.querySelector('span').textContent = this.recording ? 'Kaydı Bitir' : 'Kaydı Başlat';
+      rb.querySelector('span').textContent = this.recording ? 'Kaydı bitir' : 'Kaydı başlat';
       if (!this.macros.length) { ul.innerHTML = '<li class="empty">Henüz makro yok. Kaydı başlatıp robotu sür.</li>'; return; }
       ul.innerHTML = '';
       this.macros.forEach((m, i) => {
@@ -970,16 +984,10 @@
       const t = this.tele;
       const st = S.values;
       const connected = this.connected;
-      // mesafe göstergesi
-      const arc = $('#gaugeArc');
-      if (!this._arcLen) this._arcLen = arc.getTotalLength();
-      const L = this._arcLen;
+      // mesafe
       const d = connected ? t.dist : 0;
-      const frac = d > 0 ? clamp(d / 200, 0, 1) : 0;
-      arc.style.strokeDasharray = `${L} ${L}`;
-      arc.style.strokeDashoffset = String(L * (1 - frac));
       $('#distVal').textContent = !connected ? '–' : d > 0 ? d : '∞';
-      $('.gauge').classList.toggle('danger', connected && d > 0 && d < st.brakeDist);
+      $('#distChip').classList.toggle('danger', connected && d > 0 && d < st.brakeDist);
       // çizgi sensörü
       $('#lsL').classList.toggle('on', connected && !!(t.bits & 4));
       $('#lsC').classList.toggle('on', connected && !!(t.bits & 2));
@@ -1005,9 +1013,9 @@
       // üst metrikler
       $('#mRtt').textContent = connected && this.rtt != null ? `${Math.round(this.rtt)} ms` : '–';
       $('#mRate').textContent = !connected ? '–' : this.scanning ? 'tarama' : `${this.teleRate} Hz`;
-      $('#driveSource').textContent = this.driveSource || 'Klavye';
-      $('#modePill').textContent = this.nav ? 'Navigasyon' : this.exploring ? 'Keşif' : this.playing ? 'Makro' : MODE_NAMES[this.mode] || 'Manuel';
-      $('#modePill').className = 'pill ' + (this.nav || this.exploring ? 'cyan' : this.mode ? 'lime' : '');
+      const mp = $('#modePill');
+      mp.textContent = this.nav ? 'Navigasyon' : this.exploring ? 'Keşif' : this.playing ? 'Makro' : MODE_NAMES[this.mode] || 'Manuel';
+      mp.classList.toggle('hidden', !(connected && (this.nav || this.exploring || this.playing || this.mode)));
       $('#brakeWarn').classList.toggle('show', this.brakeActive);
       $('#coords').textContent = this._mouseText || '';
       // navigasyon durumu

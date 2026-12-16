@@ -30,7 +30,7 @@ window.MK = window.MK || {};
   /* ---------------- Ayarlar ---------------- */
   const SCHEMA = [
     { group: 'Motorlar', key: 'invertM1', label: 'Motor 1 (sol, D5/D6) yönünü ters çevir', type: 'bool', def: false },
-    { group: 'Motorlar', key: 'invertM2', label: 'Motor 2 (sağ, D9/D10) yönünü ters çevir', type: 'bool', def: false },
+    { group: 'Motorlar', key: 'invertM2', label: 'Motor 2 (sağ, D9/D10) yönünü ters çevir — MEBKİT şemasında sağ motor ters bağlıdır', type: 'bool', def: true },
     { group: 'Motorlar', key: 'swapMotors', label: 'Sol / sağ motorları yer değiştir', type: 'bool', def: false },
     { group: 'Motorlar', key: 'trim', label: 'Düz gitme ayarı (trim %) — robot sağa kayıyorsa +, sola kayıyorsa −', type: 'range', min: -30, max: 30, step: 1, def: 0 },
 
@@ -80,6 +80,8 @@ window.MK = window.MK || {};
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch (e) { saved = {}; }
     this.values = Object.assign(this.defaults(), saved);
+    // v2: MEBKİT bağlantı şemasında sağ motor ters döner -> varsayılan olarak düzelt
+    if (!(this.values._v >= 2)) { this.values.invertM2 = true; this.values._v = 2; this.save(); }
   };
   Settings.save = function () {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.values)); } catch (e) { /* yok say */ }
@@ -92,7 +94,7 @@ window.MK = window.MK || {};
     this.emit('change', k, v);
   };
   Settings.reset = function () {
-    this.values = this.defaults();
+    this.values = Object.assign(this.defaults(), { _v: 2 });
     this.save();
     this.emit('change', '*');
   };

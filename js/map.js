@@ -66,45 +66,96 @@
       this.emit('follow', false);
     }
 
+    _unfollow() { if (this.follow) { this.follow = false; this.emit('follow', false); } }
     _bind() {
       const cv = this.cv;
-      let down = null;
+      const pts = new Map(); // aktif dokunuşlar
+      let down = null, pinch = null, lp = null;
+      const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+      const clearLp = () => { if (lp) { clearTimeout(lp); lp = null; } };
+      const startPinch = () => {
+        const [a, b] = [...pts.values()];
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const [wx, wy] = this.s2w(mx, my);
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: this.view.scale, wx, wy };
+        if (down) down.moved = true;
+        clearLp();
+        this._unfollow();
+      };
       cv.addEventListener('contextmenu', (e) => e.preventDefault());
       cv.addEventListener('pointerdown', (e) => {
-        cv.setPointerCapture(e.pointerId);
-        const r = cv.getBoundingClientRect();
-        down = { x: e.clientX - r.left, y: e.clientY - r.top, btn: e.button, moved: false, cx: this.view.cx, cy: this.view.cy };
+        try { cv.setPointerCapture(e.pointerId); } catch (_) { /* sentetik olay */ }
+        const p = pos(e);
+        pts.set(e.pointerId, p);
+        if (pts.size === 2) { startPinch(); return; }
+        if (pts.size > 2) return;
+        const touch = e.pointerType !== 'mouse';
+        down = { ...p, btn: e.button, moved: false, cx: this.view.cx, cy: this.view.cy, touch, id: e.pointerId };
         if ((this.tool === 'wall' || this.tool === 'erase') && e.button === 0) {
           down.paint = true;
           this._paintAt(down.x, down.y);
+          return;
+        }
+        // dokunmatikte basılı tut = oraya git
+        if (touch) {
+          lp = setTimeout(() => {
+            lp = null;
+            if (!down || down.moved || pinch) return;
+            down.done = true;
+            const [wx, wy] = this.s2w(down.x, down.y);
+            if (navigator.vibrate) navigator.vibrate(25);
+            this.emit('goto', wx, wy);
+          }, 550);
         }
       });
       cv.addEventListener('pointermove', (e) => {
-        const r = cv.getBoundingClientRect();
-        const x = e.clientX - r.left, y = e.clientY - r.top;
-        this.mouse = { x, y };
-        if (!down) return;
-        if (Math.hypot(x - down.x, y - down.y) > 4) down.moved = true;
-        if (down.paint) { this._paintAt(x, y); return; }
+        const p = pos(e);
+        if (e.pointerType === 'mouse') this.mouse = p;
+        if (pts.has(e.pointerId)) pts.set(e.pointerId, p);
+        if (pinch && pts.size >= 2) {
+          const [a, b] = [...pts.values()];
+          const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+          this.view.scale = clamp(pinch.scale * d / pinch.d, 0.25, 25);
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          // parmak ortasındaki dünya noktası yerinde kalsın
+          this.view.cx = pinch.wx - (mx - this.W / 2) / this.view.scale;
+          this.view.cy = pinch.wy + (my - this.H / 2) / this.view.scale;
+          return;
+        }
+        if (!down || e.pointerId !== down.id) return;
+        if (Math.hypot(p.x - down.x, p.y - down.y) > (down.touch ? 10 : 4)) { down.moved = true; clearLp(); }
+        if (down.paint) { this._paintAt(p.x, p.y); return; }
         if (down.moved) {
-          this.view.cx = down.cx - (x - down.x) / this.view.scale;
-          this.view.cy = down.cy + (y - down.y) / this.view.scale;
-          if (this.follow) { this.follow = false; this.emit('follow', false); }
+          this.view.cx = down.cx - (p.x - down.x) / this.view.scale;
+          this.view.cy = down.cy + (p.y - down.y) / this.view.scale;
+          this._unfollow();
         }
       });
-      cv.addEventListener('pointerup', (e) => {
-        if (!down) return;
+      const end = (e) => {
+        pts.delete(e.pointerId);
+        if (pinch) {
+          if (pts.size < 2) pinch = null;
+          if (pts.size === 1) { // kalan parmakla kaydırmaya devam
+            const [id, p] = [...pts.entries()][0];
+            down = { ...p, btn: 0, moved: true, cx: this.view.cx, cy: this.view.cy, touch: true, id };
+          } else down = null;
+          return;
+        }
+        clearLp();
+        if (!down || e.pointerId !== down.id) return;
         const d = down;
         down = null;
-        if (d.paint || d.moved) return;
+        if (e.type === 'pointercancel' || d.paint || d.moved || d.done) return;
         const [wx, wy] = this.s2w(d.x, d.y);
         if (d.btn === 2) { this.emit('goto', wx, wy); return; }
         if (d.btn !== 0) return;
         if (this.tool === 'goto') this.emit('goto', wx, wy);
         else if (this.tool === 'route') this.emit('waypoint', wx, wy);
         else if (this.tool === 'home') this.emit('sethome', wx, wy);
-      });
-      cv.addEventListener('pointerleave', () => { this.mouse = null; });
+      };
+      cv.addEventListener('pointerup', end);
+      cv.addEventListener('pointercancel', end);
+      cv.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.mouse = null; });
       cv.addEventListener('wheel', (e) => {
         e.preventDefault();
         const r = cv.getBoundingClientRect();
@@ -155,12 +206,12 @@
       if (v === undefined) return;
       if (v > 0.5) {
         const a = clamp(0.45 + v * 0.14, 0.45, 1);
-        c.fillStyle = `rgba(255, 92, 160, ${a})`;
+        c.fillStyle = `rgba(242, 242, 243, ${a})`;
       } else if (v < 0) {
         const a = clamp(-v * 0.055, 0.035, 0.16);
-        c.fillStyle = `rgba(150, 190, 255, ${a})`;
+        c.fillStyle = `rgba(255, 255, 255, ${a * 0.8})`;
       } else if (v > 0.05) {
-        c.fillStyle = 'rgba(255, 92, 160, 0.14)';
+        c.fillStyle = 'rgba(242, 242, 243, 0.12)';
       } else return;
       c.fillRect(px, py, 1, 1);
     }
@@ -176,8 +227,10 @@
 
       if (this.follow) {
         const p = app.displayPose;
+        // dar ekranda robotu biraz yukarıda tut (altta sürüş kontrolleri var)
+        const off = this.W < 900 ? (this.H * 0.12) / this.view.scale : 0;
         this.view.cx += (p.x - this.view.cx) * 0.12;
-        this.view.cy += (p.y - this.view.cy) * 0.12;
+        this.view.cy += (p.y - off - this.view.cy) * 0.12;
       }
       this._drawGridLines();
 
@@ -207,7 +260,7 @@
       if (app.frontiers && app.frontiers.length && app.exploring) {
         for (const f of app.frontiers) {
           const [x, y] = this.w2s(f.x, f.y);
-          ctx.fillStyle = 'rgba(34, 211, 238, 0.55)';
+          ctx.fillStyle = 'rgba(212,255,58,0.6)';
           ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
         }
       }
@@ -224,7 +277,7 @@
         const [wx, wy] = this.s2w(this.mouse.x, this.mouse.y);
         this.emit('mouse', wx, wy);
         if (this.tool === 'wall' || this.tool === 'erase') {
-          ctx.strokeStyle = this.tool === 'wall' ? 'rgba(255,92,160,.9)' : 'rgba(255,255,255,.7)';
+          ctx.strokeStyle = this.tool === 'wall' ? 'rgba(242,242,243,.9)' : 'rgba(255,255,255,.7)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(this.mouse.x, this.mouse.y, app.grid.cell * 1.5 * this.view.scale, 0, Math.PI * 2);
@@ -260,7 +313,7 @@
       line(major, 'rgba(255,255,255,0.075)', 1);
       // eksenler
       const [ox, oy] = this.w2s(0, 0);
-      ctx.strokeStyle = 'rgba(180,240,60,0.18)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.10)';
       ctx.beginPath();
       ctx.moveTo(ox + 0.5, 0); ctx.lineTo(ox + 0.5, this.H);
       ctx.moveTo(0, oy + 0.5); ctx.lineTo(this.W, oy + 0.5);
@@ -277,7 +330,7 @@
       ctx.beginPath();
       sim.world.line.forEach(([x, y], i) => { const [sx, sy] = this.w2s(x, y); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(10,8,20,0.95)';
+      ctx.strokeStyle = 'rgba(12,12,14,0.95)';
       ctx.lineWidth = Math.max(1, 2 * this.view.scale);
       ctx.stroke();
       // duvarlar
@@ -297,8 +350,8 @@
       const [x, y] = this.w2s(h.x, h.y);
       ctx.save();
       ctx.translate(x, y);
-      ctx.strokeStyle = 'rgba(180,240,60,0.85)';
-      ctx.fillStyle = 'rgba(180,240,60,0.12)';
+      ctx.strokeStyle = 'rgba(242,242,243,0.85)';
+      ctx.fillStyle = 'rgba(242,242,243,0.08)';
       ctx.lineWidth = 1.5;
       const r = 11 + Math.sin(t * 2) * 1.2;
       ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -317,7 +370,7 @@
       for (let s = 0; s < n - 1; s += seg) {
         const e = Math.min(n - 1, s + seg);
         const a = 0.15 + 0.65 * (e / n);
-        ctx.strokeStyle = `rgba(180, 240, 60, ${a})`;
+        ctx.strokeStyle = `rgba(212,255,58, ${a})`;
         ctx.lineWidth = 2.2;
         ctx.beginPath();
         for (let i = s; i <= e; i++) {
@@ -330,7 +383,7 @@
     _drawWaypoints(wps, nav) {
       if (!wps.length) return;
       const ctx = this.ctx;
-      ctx.strokeStyle = 'rgba(167,139,250,0.55)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
       ctx.setLineDash([2, 6]);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -341,10 +394,10 @@
       wps.forEach((w, i) => {
         const [x, y] = this.w2s(w.x, w.y);
         const active = nav && nav.kind === 'route' && nav.wpIndex === i;
-        ctx.fillStyle = active ? '#b4f03c' : '#8b5cf6';
+        ctx.fillStyle = active ? '#d4ff3a' : '#f2f2f3';
         ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = active ? '#14101f' : '#fff';
-        ctx.font = '600 11px Inter, system-ui, sans-serif';
+        ctx.fillStyle = '#0c0c0e';
+        ctx.font = '600 11px system-ui, sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(String(i + 1), x, y + 0.5);
       });
@@ -352,7 +405,7 @@
     _drawPath(nav, t) {
       const ctx = this.ctx;
       const pts = nav.path;
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.9)';
+      ctx.strokeStyle = 'rgba(212,255,58, 0.9)';
       ctx.lineWidth = 2.5;
       ctx.setLineDash([8, 7]);
       ctx.lineDashOffset = -t * 30;
@@ -368,10 +421,10 @@
       if (g) {
         const [x, y] = this.w2s(g.x, g.y);
         const r = 8 + (t * 14) % 14;
-        ctx.strokeStyle = `rgba(34,211,238,${1 - ((t * 14) % 14) / 14})`;
+        ctx.strokeStyle = `rgba(212,255,58,${1 - ((t * 14) % 14) / 14})`;
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = '#22d3ee';
+        ctx.fillStyle = '#d4ff3a';
         ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
       }
     }
@@ -387,7 +440,7 @@
       const [ox, oy] = this.w2s(sx, sy);
       const half = MK.rad(7.5);
       const grad = ctx.createRadialGradient(ox, oy, 0, ox, oy, d * this.view.scale);
-      const col = tl.dist > 0 && tl.dist < S.brakeDist ? '255,80,110' : tl.dist > 0 ? '34,211,238' : '160,160,200';
+      const col = tl.dist > 0 && tl.dist < S.brakeDist ? '255,90,95' : tl.dist > 0 ? '242,242,243' : '140,140,150';
       grad.addColorStop(0, `rgba(${col},0.32)`);
       grad.addColorStop(1, `rgba(${col},0.02)`);
       ctx.fillStyle = grad;
@@ -429,22 +482,19 @@
         return;
       }
       // gölge/parıltı
-      ctx.shadowColor = 'rgba(180,240,60,0.55)';
-      ctx.shadowBlur = 14;
-      // tekerlekler
-      ctx.fillStyle = '#f5c518';
+            // tekerlekler
+      ctx.fillStyle = '#3a3a40';
       roundRect(ctx, -10.5, -3.5, 3, 7, 1); ctx.fill();
       roundRect(ctx, 7.5, -3.5, 3, 7, 1); ctx.fill();
       // gövde
-      ctx.fillStyle = 'rgba(20,16,34,0.95)';
-      ctx.strokeStyle = '#b4f03c';
+      ctx.fillStyle = '#16161a';
+      ctx.strokeStyle = '#f2f2f3';
       ctx.lineWidth = 1.4 / sc * 1.4;
       roundRect(ctx, -7.5, -11, 15, 21, 4);
       ctx.fill();
-      ctx.shadowBlur = 0;
       ctx.stroke();
       // üst plaka
-      ctx.fillStyle = 'rgba(139,92,246,0.45)';
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
       roundRect(ctx, -5, -5, 10, 10, 2); ctx.fill();
       // ultrasonik "gözler" (servo açısı ile döner)
       const servo = opt.servo ?? 90;
@@ -454,11 +504,11 @@
       ctx.rotate(-sa);
       ctx.fillStyle = '#cbd5e1';
       ctx.fillRect(-4.5, -2.5, 9, 2.2);
-      ctx.fillStyle = '#22d3ee';
+      ctx.fillStyle = '#d4ff3a';
       ctx.beginPath(); ctx.arc(-2.4, -2.6, 1.5, 0, Math.PI * 2); ctx.arc(2.4, -2.6, 1.5, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
       // yön oku
-      ctx.fillStyle = '#b4f03c';
+      ctx.fillStyle = '#d4ff3a';
       ctx.beginPath(); ctx.moveTo(0, -16); ctx.lineTo(-3, -12.5); ctx.lineTo(3, -12.5); ctx.closePath(); ctx.fill();
       ctx.restore();
     }
@@ -467,17 +517,17 @@
       const step = this._gridStep || 10;
       const len = step * 5 * this.view.scale > 180 ? step : step * 5;
       const px = len * this.view.scale;
-      const x = this.W - px - 24, y = this.H - 22;
+      const x = 16, y = this.W < 900 ? 84 : 86;
       ctx.strokeStyle = 'rgba(255,255,255,0.7)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(x, y - 5); ctx.lineTo(x, y); ctx.lineTo(x + px, y); ctx.lineTo(x + px, y - 5);
+      ctx.moveTo(x, y - 4); ctx.lineTo(x, y); ctx.lineTo(x + px, y); ctx.lineTo(x + px, y - 4);
       ctx.stroke();
       ctx.fillStyle = 'rgba(255,255,255,0.8)';
-      ctx.font = '500 11px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
+      ctx.font = '500 11px system-ui, sans-serif';
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(len >= 100 ? `${len / 100} m` : `${len} cm`, x + px / 2, y - 6);
+      ctx.fillText(len >= 100 ? `${len / 100} m` : `${len} cm`, x, y - 6);
     }
     toPNG() {
       return new Promise((res) => this.cv.toBlob(res, 'image/png'));

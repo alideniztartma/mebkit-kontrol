@@ -35,15 +35,15 @@
       // halkalar
       c.lineWidth = 1;
       for (let i = 1; i <= 4; i++) {
-        c.strokeStyle = `rgba(180,240,60,${i === 4 ? 0.28 : 0.12})`;
+        c.strokeStyle = `rgba(255,255,255,${i === 4 ? 0.18 : 0.07})`;
         c.beginPath(); c.arc(cx, cy, (R * i) / 4, Math.PI, 2 * Math.PI); c.stroke();
       }
       c.fillStyle = 'rgba(255,255,255,0.35)';
-      c.font = '500 9px Inter, system-ui, sans-serif';
+      c.font = '500 9px system-ui, sans-serif';
       c.textAlign = 'left';
       for (let i = 1; i <= 4; i++) c.fillText(`${(this.range * i) / 4}`, cx + (R * i) / 4 + 2, cy - 2);
       for (let a = 0; a <= 180; a += 30) {
-        c.strokeStyle = 'rgba(180,240,60,0.08)';
+        c.strokeStyle = 'rgba(255,255,255,0.05)';
         c.beginPath(); c.moveTo(cx, cy);
         c.lineTo(cx + R * Math.cos(rad(a)), cy - R * Math.sin(rad(a)));
         c.stroke();
@@ -56,13 +56,13 @@
         const r = (Math.min(p.d, this.range) / this.range) * R;
         const x = cx + r * Math.cos(rad(a)), y = cy - r * Math.sin(rad(a));
         const al = clamp(1 - age / 30, 0.15, 1);
-        c.fillStyle = p.d < 25 ? `rgba(255,80,110,${al})` : `rgba(255,92,160,${al})`;
+        c.fillStyle = p.d < 25 ? `rgba(255,90,95,${al})` : `rgba(242,242,243,${al})`;
         c.beginPath(); c.arc(x, y, 3.2, 0, Math.PI * 2); c.fill();
       }
       // bağlantılı kontur
       const sorted = [...this.points.entries()].filter(([, p]) => p.d).sort((a, b) => a[0] - b[0]);
       if (sorted.length > 1) {
-        c.strokeStyle = 'rgba(255,92,160,0.35)';
+        c.strokeStyle = 'rgba(242,242,243,0.3)';
         c.lineWidth = 1.2;
         c.beginPath();
         sorted.forEach(([a, p], i) => {
@@ -75,23 +75,21 @@
       // canlı ışın
       const a = rad(this.live.a);
       const g = c.createLinearGradient(cx, cy, cx + R * Math.cos(a), cy - R * Math.sin(a));
-      g.addColorStop(0, 'rgba(34,211,238,0.9)');
-      g.addColorStop(1, 'rgba(34,211,238,0.05)');
+      g.addColorStop(0, 'rgba(212,255,58,0.9)');
+      g.addColorStop(1, 'rgba(212,255,58,0.05)');
       c.strokeStyle = g;
       c.lineWidth = 2;
       c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + R * Math.cos(a), cy - R * Math.sin(a)); c.stroke();
       // ışın kuyruğu
-      c.fillStyle = 'rgba(34,211,238,0.08)';
+      c.fillStyle = 'rgba(212,255,58,0.08)';
       c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, R, -a - rad(8), -a + rad(8)); c.closePath(); c.fill();
       if (this.live.d > 0) {
         const r = (Math.min(this.live.d, this.range) / this.range) * R;
-        c.fillStyle = '#22d3ee';
-        c.shadowColor = '#22d3ee'; c.shadowBlur = 10;
+        c.fillStyle = '#d4ff3a';
         c.beginPath(); c.arc(cx + r * Math.cos(a), cy - r * Math.sin(a), 4, 0, Math.PI * 2); c.fill();
-        c.shadowBlur = 0;
       }
       // robot
-      c.fillStyle = '#b4f03c';
+      c.fillStyle = '#f2f2f3';
       c.beginPath(); c.arc(cx, cy, 4, 0, Math.PI * 2); c.fill();
     }
   }

@@ -79,7 +79,7 @@
     reboot() {
       this.curL = 0; this.curR = 0;
       this.phys1 = 0; this.phys2 = 0;
-      this.cfgFlags = 0; this.cfgTrim = 0;
+      this.cfgFlags = 2; this.cfgTrim = 0;
       this.mode = 0; this.modeSpeed = 150;
       this.servo = 90; // fiziksel açı
       this.lastDist = 0;
@@ -214,7 +214,8 @@
         if (a <= T.deadzone) return 0;
         return Math.sign(pwm) * T.maxSpeed * clamp((a - T.deadzone) / (255 - T.deadzone), 0, 1);
       };
-      let vl = sp(this.phys1) * T.leftGain, vr = sp(this.phys2) * T.rightGain;
+      // Gerçek MEBKİT gibi: sağ motor karşılıklı takıldığı için ters döner
+      let vl = sp(this.phys1) * T.leftGain, vr = sp(-this.phys2) * T.rightGain;
       if (T.noise) { vl *= 1 + gauss() * 0.02; vr *= 1 + gauss() * 0.02; }
       const v = (vl + vr) / 2;
       const w = ((vr - vl) / T.wheelBase) * T.turnSlip;

@@ -3,5 +3,5 @@
   "appName": "MEBKİT Kontrol",
   "webDir": "www",
   "android": { "allowMixedContent": false },
-  "backgroundColor": "#0b0916"
+  "backgroundColor": "#0c0c0e"
 }

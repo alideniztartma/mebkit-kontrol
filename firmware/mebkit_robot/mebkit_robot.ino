@@ -71,6 +71,10 @@ const int FOLLOW_CM    = 20;    // Takip modunda korunacak mesafe
 const uint8_t PIN_M1A = 5, PIN_M1B = 6;    // Sol motor
 const uint8_t PIN_M2A = 9, PIN_M2B = 10;   // Sağ motor
 const uint8_t PIN_TRIG = 8, PIN_ECHO = 7;
+// TRIG/ECHO kabloları ters takılırsa yazılım bunu kendisi fark edip pinleri değiştirir.
+uint8_t pinTrig = PIN_TRIG, pinEcho = PIN_ECHO;
+uint8_t sonarMiss = 0;
+bool sonarOk = false;   // bir kez yankı alındıysa pin sırası sabitlenir
 const uint8_t PIN_SERVO = 11;
 const uint8_t PIN_BTN = 12;
 const uint8_t PIN_BUZZ = 13;
@@ -80,7 +84,7 @@ enum { MODE_MANUAL = 0, MODE_LINE = 1, MODE_AVOID = 2, MODE_FOLLOW = 3 };
 
 // ---------------- Durum ----------------
 int curL = 0, curR = 0;               // mantıksal motor komutları
-uint8_t cfgFlags = 0;
+uint8_t cfgFlags = 2;   // Varsayılan: sağ motor ters (şemaya göre karşılıklı takılı). Uygulama bağlanınca kendi ayarını gönderir.
 int cfgTrim = 0;
 uint8_t mode = MODE_MANUAL;
 int modeSpeed = 150;
@@ -149,14 +153,31 @@ void setMotors(int l, int r) {
 //  Sensörler
 // =========================================================================
 int readDistance() {
-  digitalWrite(PIN_TRIG, LOW);  delayMicroseconds(2);
-  digitalWrite(PIN_TRIG, HIGH); delayMicroseconds(10);
-  digitalWrite(PIN_TRIG, LOW);
-  unsigned long d = pulseIn(PIN_ECHO, HIGH, 25000UL);
+  digitalWrite(pinTrig, LOW);  delayMicroseconds(2);
+  digitalWrite(pinTrig, HIGH); delayMicroseconds(10);
+  digitalWrite(pinTrig, LOW);
+  unsigned long d = pulseIn(pinEcho, HIGH, 25000UL);
   if (d == 0) return 0;             // yankı yok (menzil dışı)
   int cm = (int)(d / 58UL);
   if (cm > 400) return 0;
   return cm;
+}
+
+void sonarPins() {
+  pinMode(pinEcho, INPUT);
+  pinMode(pinTrig, OUTPUT);
+  digitalWrite(pinTrig, LOW);
+}
+
+// Uzun süre hiç yankı gelmezse TRIG/ECHO yerini değiştirip yeniden dene
+void sonarAutoDetect(int d) {
+  if (sonarOk) return;
+  if (d > 0) { sonarOk = true; return; }
+  if (++sonarMiss >= 30) {         // ~1,5 sn yankı yok
+    sonarMiss = 0;
+    uint8_t t = pinTrig; pinTrig = pinEcho; pinEcho = t;
+    sonarPins();
+  }
 }
 
 int readDistanceMedian() {
@@ -371,7 +392,7 @@ void sendTelemetry() {
 void setup() {
   pinMode(PIN_M1A, OUTPUT); pinMode(PIN_M1B, OUTPUT);
   pinMode(PIN_M2A, OUTPUT); pinMode(PIN_M2B, OUTPUT);
-  pinMode(PIN_TRIG, OUTPUT); pinMode(PIN_ECHO, INPUT);
+  sonarPins();
   pinMode(PIN_SERVO, OUTPUT);
   pinMode(PIN_BUZZ, OUTPUT);
   pinMode(PIN_BTN, BTN_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
@@ -395,6 +416,7 @@ void loop() {
   if (now - lastSonarMs >= 50) {
     lastSonarMs = now;
     lastDist = readDistance();
+    sonarAutoDetect(lastDist);
   }
 
   // Robot üzerindeki buton: acil durdurma
