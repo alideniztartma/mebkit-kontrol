@@ -9,7 +9,7 @@
    Pin bağlantıları (Montaj Rehberi, Bağlantı Şeması sayfası):
      Sol Motor   : M1A = D5 , M1B = D6
      Sağ Motor   : M2A = D9 , M2B = D10
-     Ultrasonik  : TRIG = D8, ECHO = D7
+     Ultrasonik  : HC-SR04  VCC = 5V, TRIG = D8, ECHO = D7, GND = GND
      Servo       : D11
      Çizgi sens. : L = A0 , C = A1 , R = A2
      Buton       : D12
@@ -154,14 +154,24 @@ void setMotors(int l, int r) {
 // =========================================================================
 //  Sensörler
 // =========================================================================
+// HC-SR04: Vcc 5V, Trig'e 10 µs darbe, Echo darbe süresi / 58 = cm (2–400 cm).
+// Ölçümler arasında en az 60 ms bırakılmalı (önceki ses dalgasının yankısı karışmasın).
 int readDistance() {
-  digitalWrite(pinTrig, LOW);  delayMicroseconds(2);
+  // Bazı ucuz HC-SR04 kopyaları yankı alamayınca Echo'yu HIGH'ta takılı bırakır.
+  // Böyle olursa Echo hattını kısa süre LOW'a çekip modülü toparla.
+  if (digitalRead(pinEcho) == HIGH) {
+    pinMode(pinEcho, OUTPUT); digitalWrite(pinEcho, LOW);
+    delayMicroseconds(20);
+    pinMode(pinEcho, INPUT);
+    return 0;
+  }
+  digitalWrite(pinTrig, LOW);  delayMicroseconds(4);
   digitalWrite(pinTrig, HIGH); delayMicroseconds(10);
   digitalWrite(pinTrig, LOW);
-  unsigned long d = pulseIn(pinEcho, HIGH, 25000UL);
+  unsigned long d = pulseIn(pinEcho, HIGH, 30000UL);   // ~5 m'ye kadar bekle
   if (d == 0) return 0;             // yankı yok (menzil dışı)
   int cm = (int)(d / 58UL);
-  if (cm > 400) return 0;
+  if (cm < 2 || cm > 400) return 0;
   return cm;
 }
 
@@ -175,7 +185,7 @@ void sonarPins() {
 void sonarAutoDetect(int d) {
   if (sonarOk) return;
   if (d > 0) { sonarOk = true; return; }
-  if (++sonarMiss >= 30) {         // ~1,5 sn yankı yok
+  if (++sonarMiss >= 30) {         // ~1,8 sn yankı yok
     sonarMiss = 0;
     uint8_t t = pinTrig; pinTrig = pinEcho; pinEcho = t;
     sonarPins();
@@ -183,8 +193,8 @@ void sonarAutoDetect(int d) {
 }
 
 int readDistanceMedian() {
-  int a = readDistance(); delay(8);
-  int b = readDistance(); delay(8);
+  int a = readDistance(); delay(30);
+  int b = readDistance(); delay(30);
   int c = readDistance();
   if (a > b) { int t = a; a = b; b = t; }
   if (b > c) { int t = b; b = c; c = t; }
@@ -435,8 +445,8 @@ void loop() {
 
   if (buzzOffAt && (long)(now - buzzOffAt) >= 0) { digitalWrite(PIN_BUZZ, LOW); buzzOffAt = 0; }
 
-  // Mesafe örnekleme (~20 Hz)
-  if (now - lastSonarMs >= 50) {
+  // Mesafe örnekleme (~16 Hz)
+  if (now - lastSonarMs >= 60) {     // HC-SR04 için önerilen en kısa ölçüm aralığı
     lastSonarMs = now;
     lastDist = readDistance();
     sonarAutoDetect(lastDist);
