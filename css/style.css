@@ -317,3 +317,8 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 .us-row > span:first-child { color: var(--text); font-weight: 600; }
 .us-row b { color: var(--text); font-family: var(--mono); }
 .us-row b.bad { color: var(--danger); font-family: var(--font); }
+.us-row { flex-wrap: wrap; }
+.note { margin-top: 10px; padding: 12px 14px; border-radius: var(--r); border: 1px solid rgba(212,255,58,.35); background: rgba(212,255,58,.06); font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+.note b { color: var(--text); }
+#usDiagRes:empty { display: none; }
+.app.no-sonar #distChip { display: none; }

@@ -50,6 +50,7 @@ window.MK = window.MK || {};
     { group: 'Odometri / Kalibrasyon', key: 'wheelBase', label: 'Tekerlekler arası mesafe (cm)', type: 'num', min: 5, max: 40, step: 0.1, def: 14.5 },
     { group: 'Odometri / Kalibrasyon', key: 'turnFactor', label: 'Dönüş düzeltme katsayısı', type: 'num', min: 0.2, max: 3, step: 0.01, def: 1 },
 
+    { group: 'Sensörler', key: 'noSonar', label: 'Mesafe sensörünü kullanma (sensörsüz mod: harita robotun gittiği yoldan çizilir)', type: 'bool', def: false },
     { group: 'Sensörler', key: 'sonarOnServo', label: 'Mesafe sensörü servo üzerinde (standart MEBKİT’te servo yok; sadece sonradan servo eklediysen aç)', type: 'bool', def: false },
     { group: 'Sensörler', key: 'servoInvert', label: 'Servo ters takılı (0° = sol)', type: 'bool', def: false },
     { group: 'Sensörler', key: 'lineInvert', label: 'Çizgi sensörü mantığını ters çevir', type: 'bool', def: false },

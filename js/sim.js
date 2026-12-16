@@ -384,8 +384,9 @@
         case 'W': this.watchdogMs = Math.max(200, a[0] || 700); break;
         case 'K': this.cfgFlags = a[0] || 0; this.cfgTrim = clamp(a[1] || 0, -40, 40); this.applyMotors(); break;
         case 'P': this.send(`P,${a[0] || 0}`); break;
-        case 'I': this.send('I,MEBKIT-SIM,1.2'); this.send('I,US,8,7'); break;
+        case 'I': this.send('I,MEBKIT-SIM,1.3'); this.send('I,US,8,7'); break;
         case 'D': this.setMotors(0, 0); this.send('I,US,8,7'); break;
+        case 'Q': this.setMotors(0, 0); this.send(`I,USDIAG,0,0,${Math.round((this.measure() || 0) * 58)},0`); break;
         default: this.send('E,CMD');
       }
     }

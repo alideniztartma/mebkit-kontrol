@@ -38,8 +38,9 @@
                         bit3 servo ters, bit4 çizgi sensörü ters,
                         bit5 mesafe sensörü servo üzerinde ; trim -40..40 (%)
      P <n>              Ping -> "P,<n>"
-     I                  Bilgi -> "I,MEBKIT,1.2" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
+     I                  Bilgi -> "I,MEBKIT,1.3" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
      D                  Ultrasonik sensör pinlerini yeniden ara
+     Q                  Ultrasonik teşhis -> "I,USDIAG,<D7>,<D8>,<t8e7 µs>,<t7e8 µs>"
    Telemetri:
      T,<mesafe>,<cizgiBit>,<ortSol>,<ortSag>,<servo>,<mod>,<buton>,<dt_ms>
   ==========================================================================
@@ -76,7 +77,8 @@ const uint8_t PIN_TRIG = 8, PIN_ECHO = 7;
 // TRIG/ECHO kabloları ters takılırsa yazılım bunu kendisi fark edip pinleri değiştirir.
 uint8_t pinTrig = PIN_TRIG, pinEcho = PIN_ECHO;
 uint8_t sonarMiss = 0;
-bool sonarOk = false;   // bir kez yankı alındıysa pin sırası sabitlenir
+bool sonarOk = false;
+uint8_t echoBusy = 0;   // bir kez yankı alındıysa pin sırası sabitlenir
 const uint8_t PIN_SERVO = 11;
 const uint8_t PIN_BTN = 12;
 const uint8_t PIN_BUZZ = 13;
@@ -157,15 +159,18 @@ void setMotors(int l, int r) {
 // =========================================================================
 // HC-SR04: Vcc 5V, Trig'e 10 µs darbe, Echo darbe süresi / 58 = cm (2–400 cm).
 // Ölçümler arasında en az 60 ms bırakılmalı (önceki ses dalgasının yankısı karışmasın).
+// Echo LOW olana kadar en çok ms milisaniye bekle
+bool waitLow(uint8_t pin, unsigned int ms) {
+  unsigned long t0 = millis();
+  while (digitalRead(pin) == HIGH) { if (millis() - t0 >= ms) return false; }
+  return true;
+}
+
+// Dönüş: cm (2..400), 0 = yankı yok, -1 = sensör hâlâ önceki ölçümle meşgul
 int readDistance() {
-  // Bazı ucuz HC-SR04 kopyaları yankı alamayınca Echo'yu HIGH'ta takılı bırakır.
-  // Böyle olursa Echo hattını kısa süre LOW'a çekip modülü toparla.
-  if (digitalRead(pinEcho) == HIGH) {
-    pinMode(pinEcho, OUTPUT); digitalWrite(pinEcho, LOW);
-    delayMicroseconds(20);
-    pinMode(pinEcho, INPUT);
-    return 0;
-  }
+  // Ucuz HC-SR04 kopyaları önlerinde engel yokken Echo'yu 200 ms'ye kadar HIGH tutabilir.
+  // O sırada tetiklemek işe yaramaz: bekle, sonra ölç.
+  if (digitalRead(pinEcho) == HIGH) return -1;
   digitalWrite(pinTrig, LOW);  delayMicroseconds(4);
   digitalWrite(pinTrig, HIGH); delayMicroseconds(10);
   digitalWrite(pinTrig, LOW);
@@ -204,10 +209,11 @@ void restoreAuxPins() {
   if (cfgFlags & 32) pinMode(PIN_SERVO, OUTPUT);
 }
 // trig pinini tetikle, yükselen kenar veren aday pini döndür (yoksa 255)
-uint8_t usProbe(uint8_t trig) {
+uint8_t usProbe(uint8_t trig, uint8_t waitPin) {
   for (uint8_t i = 0; i < US_N; i++) if (US_CAND[i] != trig && usCandidate(US_CAND[i])) pinMode(US_CAND[i], INPUT_PULLUP);
   pinMode(trig, OUTPUT); digitalWrite(trig, LOW);
-  delayMicroseconds(50);
+  if (waitPin != 255) waitLow(waitPin, 300);   // önceki ölçümün yankısı bitsin
+  delay(2);
   uint16_t wasHigh = 0;
   for (uint8_t i = 0; i < US_N; i++) if (US_CAND[i] != trig && digitalRead(US_CAND[i]) == HIGH) wasHigh |= (1 << i);
   digitalWrite(trig, HIGH); delayMicroseconds(10); digitalWrite(trig, LOW);
@@ -220,7 +226,9 @@ uint8_t usProbe(uint8_t trig) {
       if (digitalRead(c) == HIGH) { found = c; break; }
     }
   }
-  delay(45);                                   // yankı süresinin bitmesini bekle
+  if (found != 255) waitLow(found, 300);       // yankı süresinin bitmesini bekle
+  else delay(45);
+  delay(10);
   return found;
 }
 bool sonarDetect() {
@@ -228,9 +236,9 @@ bool sonarDetect() {
   for (uint8_t i = 0; i < US_N && !ok; i++) {
     uint8_t t = US_CAND[i];
     if (!usCandidate(t)) continue;
-    uint8_t e = usProbe(t);
+    uint8_t e = usProbe(t, 255);
     if (e == 255) continue;
-    if (usProbe(t) != e || usProbe(t) != e) continue;   // 3 kez aynı sonucu ver
+    if (usProbe(t, e) != e || usProbe(t, e) != e) continue;   // 3 kez aynı sonucu ver
     pinTrig = t; pinEcho = e; ok = true;
   }
   if (!ok) { pinTrig = PIN_TRIG; pinEcho = PIN_ECHO; }
@@ -244,6 +252,28 @@ bool sonarDetect() {
   return ok;
 }
 
+// Teşhis: D7/D8'in boştaki durumu ve iki yönde ölçülen ham Echo süreleri (µs)
+//   -> "I,USDIAG,<D7 boşta>,<D8 boşta>,<trig8-echo7 µs>,<trig7-echo8 µs>"
+unsigned long diagPulse(uint8_t trig, uint8_t echo) {
+  pinMode(echo, INPUT); pinMode(trig, OUTPUT); digitalWrite(trig, LOW);
+  waitLow(echo, 300); delay(2);
+  digitalWrite(trig, HIGH); delayMicroseconds(10); digitalWrite(trig, LOW);
+  unsigned long w = pulseIn(echo, HIGH, 250000UL);
+  waitLow(echo, 300);
+  return w;
+}
+void sonarDiag() {
+  pinMode(7, INPUT); pinMode(8, INPUT); delay(5);
+  int i7 = digitalRead(7), i8 = digitalRead(8);
+  unsigned long a = diagPulse(8, 7);
+  delay(60);
+  unsigned long b = diagPulse(7, 8);
+  LINK.print(F("I,USDIAG,")); LINK.print(i7); LINK.print(','); LINK.print(i8); LINK.print(',');
+  LINK.print(a); LINK.print(','); LINK.println(b);
+  restoreAuxPins();
+  sonarPins();
+}
+
 // Sensör bulunamadıysa, robot dururken ara sıra tekrar ara (kablo sonradan takılmış olabilir)
 void sonarAutoDetect(int d) {
   if (d > 0) { sonarOk = true; sonarMiss = 0; return; }
@@ -254,10 +284,15 @@ void sonarAutoDetect(int d) {
   }
 }
 
+int readDistanceSafe() {
+  waitLow(pinEcho, 250);
+  int d = readDistance();
+  return d < 0 ? 0 : d;
+}
 int readDistanceMedian() {
-  int a = readDistance(); delay(30);
-  int b = readDistance(); delay(30);
-  int c = readDistance();
+  int a = readDistanceSafe(); delay(30);
+  int b = readDistanceSafe(); delay(30);
+  int c = readDistanceSafe();
   if (a > b) { int t = a; a = b; b = t; }
   if (b > c) { int t = b; b = c; c = t; }
   if (a > b) { int t = a; a = b; b = t; }
@@ -450,10 +485,11 @@ void handleCommand(char* s) {
     case 'W': watchdogMs = (unsigned int)max(200L, a[0]); break;
     case 'K': cfgFlags = (uint8_t)a[0]; cfgTrim = constrain((int)a[1], -40, 40); applyMotors(); break;
     case 'P': LINK.print(F("P,")); LINK.println(a[0]); break;
-    case 'I': LINK.println(F("I,MEBKIT,1.2")); LINK.print(F("I,US,"));
+    case 'I': LINK.println(F("I,MEBKIT,1.3")); LINK.print(F("I,US,"));
               if (sonarOk) { LINK.print(pinTrig); LINK.print(','); LINK.println(pinEcho); } else LINK.println(F("NONE"));
               break;
     case 'D': setMotors(0, 0); sonarDetect(); break;
+    case 'Q': setMotors(0, 0); sonarDiag(); break;
     default:  LINK.println(F("E,CMD")); break;
   }
 }
@@ -498,7 +534,7 @@ void setup() {
   LINK.begin(BT_BAUD);
   randomSeed(analogRead(A3));
   servoAngle = 90;                 // MEBKİT'te servo yok; ayarlarda açılırsa kullanılır
-  LINK.println(F("I,MEBKIT,1.2"));
+  LINK.println(F("I,MEBKIT,1.3"));
   sonarDetect();                   // ultrasonik sensörün pinlerini bul
   beep(1800, 80); delay(120);
   beep(sonarOk ? 2400 : 900, sonarOk ? 80 : 300);   // sensör yoksa kalın uzun bip
@@ -514,8 +550,9 @@ void loop() {
   // Mesafe örnekleme (~16 Hz)
   if (now - lastSonarMs >= 60) {     // HC-SR04 için önerilen en kısa ölçüm aralığı
     lastSonarMs = now;
-    lastDist = readDistance();
-    sonarAutoDetect(lastDist);
+    int d = readDistance();
+    if (d >= 0) { lastDist = d; echoBusy = 0; sonarAutoDetect(d); }
+    else if (++echoBusy > 6) { lastDist = 0; echoBusy = 0; }   // uzun süre meşgul: yankı yok say
   }
 
   // Robot üzerindeki buton: acil durdurma

@@ -197,7 +197,7 @@
           this.teleCount++;
           // sonar hiç yankı vermiyorsa kullanıcıyı bir kez uyar
           if (this.tele.dist > 0) this._sonarZeroSince = 0;
-          else if (!this._sonarWarned && !this.isSim) {
+          else if (!this._sonarWarned && !this.isSim && !this._sonarOff()) {
             this._sonarZeroSince = this._sonarZeroSince || now;
             if (now - this._sonarZeroSince > 6000) {
               this._sonarWarned = true;
@@ -205,8 +205,8 @@
               this.log('Sonar yankı almıyor (mesafe sürekli 0).', 'err');
             }
           }
-          this.radar.live = { rel: rad(this._beamServo() - 90), d: this.tele.dist };
-          if (!this.scanning) this.radar.addPoint(this.pose.th + rad(this._beamServo() - 90), this.tele.dist, true);
+          this.radar.live = this._sonarOff() ? { rel: 0, d: 0 } : { rel: rad(this._beamServo() - 90), d: this.tele.dist };
+          if (!this.scanning && !this._sonarOff()) this.radar.addPoint(this.pose.th + rad(this._beamServo() - 90), this.tele.dist, true);
           if (!this.scanning) $('#servoVal').textContent = this.tele.servo + '°';
           if ($('#showTele').checked) this.log(line, 'rx');
           return;
@@ -235,7 +235,8 @@
             if (p[2] === 'NONE') {
               this.usPins = false;
               this.log('Ultrasonik sensör bulunamadı (hiçbir pinde cevap yok).', 'err');
-              toast('Mesafe sensörü bulunamadı. Sensörün 4 kablosunun da (Vcc→5V, Trig, Echo, Gnd→GND) MEBKİT kartındaki ULTRASONIC soketine doğru sırayla takılı olduğunu kontrol et, sonra Sensör sekmesinden “Sensörü ara”ya bas.', 'err', 12000);
+              if (this._usSearch || !this._usNoneShown) toast('Mesafe sensörü bulunamadı — robot sensörsüz modda çalışacak (sürüş, harita, git, çizgi izleme çalışır). Sorunu bulmak için Sensör sekmesinde “Teşhis”e bas.', 'warn', 9000);
+              this._usNoneShown = true;
             } else {
               this.usPins = { trig: +p[2], echo: +p[3] };
               this.log(`Ultrasonik sensör bulundu: TRIG=${pin(+p[2])}, ECHO=${pin(+p[3])}`, 'sys');
@@ -245,9 +246,10 @@
             this._renderUsInfo();
             break;
           }
+          if (p[1] === 'USDIAG') { this._usDiag(p.slice(2).map(Number)); break; }
           this.fwVersion = p.slice(1).join(' ');
           this.log(`Robot yazılımı: ${this.fwVersion}`, 'sys');
-          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.2) toast('Robottaki yazılım eski. Mesafe sensörünün çalışması için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle.', 'warn', 10000);
+          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.3) toast('Robottaki yazılım eski. Mesafe sensörünün çalışması için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle.', 'warn', 10000);
           break;
         case 'E':
           if (p[1] === 'BTN') {
@@ -306,8 +308,10 @@
       const off = S.get('sensorOffset');
       return { x: pose.x + off * Math.cos(pose.th), y: pose.y + off * Math.sin(pose.th) };
     }
+    /* Sensör yoksa (bulunamadı ya da ayarlardan kapatıldı) ölçümler haritaya işlenmez */
+    _sonarOff() { return !!S.get('noSonar') || (this.usPins === false && !this.isSim); }
     _mapSensor() {
-      if (this.scanning) return;
+      if (this.scanning || this._sonarOff()) return;
       if (Math.abs(this.lastW) > 1.6) return; // hızlı dönerken ölçümler güvenilmez
       this._mapRay(this._beamServo(), this.tele.dist, false);
     }
@@ -333,6 +337,7 @@
     scan() {
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return Promise.resolve(false); }
       if (this.scanning) return this.scanning.promise;
+      if (this._sonarOff()) { toast('Tarama mesafe sensörü gerektiriyor.', 'warn'); return Promise.resolve(false); }
       if (this.mode !== 0) this.setMode(0);
       this.out = { l: 0, r: 0 };
       this.lastSent = { l: 0, r: 0, t: performance.now() };
@@ -475,6 +480,7 @@
     }
     setMode(m) {
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
+      if ((m === 2 || m === 3) && this._sonarOff()) { toast(`${MODE_NAMES[m]} modu mesafe sensörü gerektiriyor. Sensörsüz kullanılabilen otonom mod: Çizgi izle.`, 'warn', 6000); return; }
       if (m !== 0) this._stopAutomation();
       this.mode = m;
       this.out = { l: 0, r: 0 };
@@ -611,6 +617,7 @@
     async explore() {
       if (this.exploring) { this._stopAutomation('Keşif durduruldu.'); return; }
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
+      if (this._sonarOff()) { toast('Otomatik keşif mesafe sensörü gerektiriyor. Sensör çalışmadığı için kullanılamıyor.', 'warn', 6000); return; }
       this._stopAutomation();
       this.exploring = true;
       this.failedTargets = [];
@@ -892,6 +899,12 @@
       $('#btnScan').onclick = () => this.scan();
       $('#btnCenterServo').onclick = () => this.setServo(90);
       $('#btnRadarClear').onclick = () => this.radar.clear();
+      $('#btnUsDiag').onclick = () => {
+        if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
+        if (this.fwVersion && /^MEBKIT /.test(this.fwVersion) && parseFloat(this.fwVersion.split(' ')[1]) < 1.3) { toast('Teşhis için robot yazılımını güncelle (1.3).', 'warn'); return; }
+        this.send('S'); this.send('Q');
+        $('#usDiagRes').textContent = 'Test ediliyor…';
+      };
       $('#btnUsFind').onclick = () => {
         if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
         this._usSearch = true; this.send('S'); this.send('D');
@@ -915,6 +928,7 @@
         if (k === 'driveSpeed' || k === '*') { $('#speed').value = S.get('driveSpeed'); $('#speedVal').textContent = S.get('driveSpeed'); }
         if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'sonarOnServo', 'trim', '*'].includes(k)) this.sendConfig();
         if (k === 'sonarOnServo' || k === '*') this._renderSensorMode();
+        if (k === 'noSonar' || k === '*') this._renderUsInfo();
         if ((k === 'telemetryMs' || k === '*') && this.connected) this.send(`T ${S.get('telemetryMs')}`);
         if ((k === 'watchdogMs' || k === '*') && this.connected) this.send(`W ${S.get('watchdogMs')}`);
         if (k === 'modeSpeed' && this.connected && this.mode) this.send(`A ${this.mode} ${S.get('modeSpeed')}`, 'A');
@@ -985,12 +999,26 @@
       this._renderMode();
       this._renderSensorMode();
     }
+    _usDiag([i7, i8, a, b]) {
+      let msg, kind = 'err';
+      if (a > 0) { msg = `Sensör çalışıyor (TRIG D8, ECHO D7): ölçülen ${Math.round(a / 58)} cm. “Sensörü ara”ya bas.`; kind = 'ok'; }
+      else if (b > 0) { msg = `Sensör çalışıyor ama Trig ile Echo kabloları ters takılı (ölçülen ${Math.round(b / 58)} cm). Yazılım bunu idare eder: “Sensörü ara”ya bas.`; kind = 'ok'; }
+      else if (i7 || i8) msg = `Echo hattı sürekli açık (D7=${i7}, D8=${i8}). Genelde GND kablosu takılı değildir ya da sensör arızalıdır.`;
+      else msg = 'Sensörden hiç cevap yok. En olası sebepler: 5V veya GND kablosu takılı değil / yanlış pinde, kablolar ULTRASONIC soketinde değil ya da sensör arızalı. Elinde başka HC-SR04 varsa onu dene.';
+      this.log(`Ultrasonik teşhis: D7=${i7} D8=${i8} t8e7=${a}µs t7e8=${b}µs → ${msg}`, kind === 'ok' ? 'sys' : 'err');
+      toast(msg, kind, 12000);
+      const el = $('#usDiagRes');
+      if (el) el.textContent = msg;
+    }
     _renderUsInfo() {
       const el = $('#usInfo');
       if (!el) return;
       const pin = (n) => (n >= 14 ? 'A' + (n - 14) : 'D' + n);
       const u = this.usPins;
-      el.innerHTML = !this.connected ? 'Robot bağlı değil' : u === false ? '<b class="bad">Sensör bulunamadı</b>' : u ? `Bulundu · TRIG <b>${pin(u.trig)}</b> · ECHO <b>${pin(u.echo)}</b>` : 'Bilinmiyor (eski robot yazılımı?)';
+      const off = this.connected && this._sonarOff();
+      $('#sonarlessNote') && $('#sonarlessNote').classList.toggle('hidden', !off);
+      $('#app').classList.toggle('no-sonar', off);
+      el.innerHTML = !this.connected ? 'Robot bağlı değil' : S.get('noSonar') ? 'Kapalı (ayarlardan)' : u === false ? '<b class="bad">Bulunamadı</b>' : u ? `Bulundu · TRIG <b>${pin(u.trig)}</b> · ECHO <b>${pin(u.echo)}</b>` : 'Bilinmiyor (eski robot yazılımı?)';
     }
     _renderSensorMode() {
       const onServo = S.get('sonarOnServo');
