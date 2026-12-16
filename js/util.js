@@ -47,19 +47,19 @@ window.MK = window.MK || {};
 
     { group: 'Odometri / Kalibrasyon', key: 'maxSpeed', label: 'Tam hızda (255) çizgisel hız (cm/sn)', type: 'num', min: 5, max: 200, step: 0.5, def: 45 },
     { group: 'Odometri / Kalibrasyon', key: 'deadzone', label: 'Motor ölü bölge (bu PWM altında tekerler dönmez)', type: 'num', min: 0, max: 200, step: 1, def: 60 },
-    { group: 'Odometri / Kalibrasyon', key: 'wheelBase', label: 'Tekerlekler arası mesafe (cm)', type: 'num', min: 5, max: 40, step: 0.1, def: 16.6 },
+    { group: 'Odometri / Kalibrasyon', key: 'wheelBase', label: 'Tekerlekler arası mesafe (cm)', type: 'num', min: 5, max: 40, step: 0.1, def: 14.5 },
     { group: 'Odometri / Kalibrasyon', key: 'turnFactor', label: 'Dönüş düzeltme katsayısı', type: 'num', min: 0.2, max: 3, step: 0.01, def: 1 },
 
-    { group: 'Sensörler', key: 'sonarOnServo', label: 'Mesafe sensörü servo üzerinde (döner kafa). Kapalıysa sensör önde sabittir, tarama için robot kendi etrafında döner.', type: 'bool', def: false },
+    { group: 'Sensörler', key: 'sonarOnServo', label: 'Mesafe sensörü servo üzerinde (standart MEBKİT’te servo yok; sadece sonradan servo eklediysen aç)', type: 'bool', def: false },
     { group: 'Sensörler', key: 'servoInvert', label: 'Servo ters takılı (0° = sol)', type: 'bool', def: false },
     { group: 'Sensörler', key: 'lineInvert', label: 'Çizgi sensörü mantığını ters çevir', type: 'bool', def: false },
-    { group: 'Sensörler', key: 'sensorOffset', label: 'Ultrasonik sensörün merkeze uzaklığı (cm)', type: 'num', min: 0, max: 30, step: 0.5, def: 10.5 },
+    { group: 'Sensörler', key: 'sensorOffset', label: 'Ultrasonik sensörün merkeze uzaklığı (cm)', type: 'num', min: 0, max: 30, step: 0.5, def: 16 },
     { group: 'Sensörler', key: 'usMaxRange', label: 'Haritaya işlenecek en uzak ölçüm (cm)', type: 'num', min: 40, max: 400, step: 10, def: 220 },
     { group: 'Sensörler', key: 'noEchoFree', label: 'Yankı gelmezse boş sayılacak mesafe (cm)', type: 'num', min: 0, max: 300, step: 10, def: 100 },
     { group: 'Sensörler', key: 'telemetryMs', label: 'Telemetri periyodu (ms)', type: 'num', min: 50, max: 1000, step: 10, def: 100 },
 
     { group: 'Harita / Navigasyon', key: 'cellSize', label: 'Harita hücre boyutu (cm) — değişince harita sıfırlanır', type: 'num', min: 2, max: 20, step: 1, def: 5 },
-    { group: 'Harita / Navigasyon', key: 'robotRadius', label: 'Robot yarıçapı (engel güvenlik payı, cm)', type: 'num', min: 5, max: 40, step: 1, def: 15 },
+    { group: 'Harita / Navigasyon', key: 'robotRadius', label: 'Robot yarıçapı (engel güvenlik payı, cm)', type: 'num', min: 5, max: 40, step: 1, def: 17 },
     { group: 'Harita / Navigasyon', key: 'navSpeed', label: 'Navigasyon ileri hızı (PWM)', type: 'range', min: 80, max: 255, step: 5, def: 170 },
     { group: 'Harita / Navigasyon', key: 'navTurnSpeed', label: 'Navigasyon dönüş hızı (PWM)', type: 'range', min: 80, max: 255, step: 5, def: 150 },
     { group: 'Harita / Navigasyon', key: 'goalTolerance', label: 'Hedefe varış toleransı (cm)', type: 'num', min: 2, max: 30, step: 1, def: 6 },
@@ -92,7 +92,15 @@ window.MK = window.MK || {};
       if (this.values.wheelBase === 13.5) this.values.wheelBase = 16.6;
       if (this.values.sensorOffset === 8) this.values.sensorOffset = 10.5;
       if (this.values.robotRadius === 13) this.values.robotRadius = 15;
-      this.values._v = 3; this.save(); }
+      this.values._v = 3;
+    }
+    if (!(this.values._v >= 4)) {
+      // Gerçek MEBKİT: 2 tekerlek + sarhoş teker, sensör önde ~16 cm ileride
+      if ([13.5, 16.6].includes(this.values.wheelBase)) this.values.wheelBase = 14.5;
+      if ([8, 10.5].includes(this.values.sensorOffset)) this.values.sensorOffset = 16;
+      if ([13, 15].includes(this.values.robotRadius)) this.values.robotRadius = 17;
+      this.values.sonarOnServo = false;
+      this.values._v = 4; this.save(); }
   };
   Settings.save = function () {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.values)); } catch (e) { /* yok say */ }
@@ -105,7 +113,7 @@ window.MK = window.MK || {};
     this.emit('change', k, v);
   };
   Settings.reset = function () {
-    this.values = Object.assign(this.defaults(), { _v: 3 });
+    this.values = Object.assign(this.defaults(), { _v: 4 });
     this.save();
     this.emit('change', '*');
   };

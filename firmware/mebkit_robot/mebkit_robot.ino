@@ -38,7 +38,8 @@
                         bit3 servo ters, bit4 çizgi sensörü ters,
                         bit5 mesafe sensörü servo üzerinde ; trim -40..40 (%)
      P <n>              Ping -> "P,<n>"
-     I                  Bilgi -> "I,MEBKIT,1.0"
+     I                  Bilgi -> "I,MEBKIT,1.2" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
+     D                  Ultrasonik sensör pinlerini yeniden ara
    Telemetri:
      T,<mesafe>,<cizgiBit>,<ortSol>,<ortSag>,<servo>,<mod>,<buton>,<dt_ms>
   ==========================================================================
@@ -181,14 +182,75 @@ void sonarPins() {
   digitalWrite(pinTrig, LOW);
 }
 
-// Uzun süre hiç yankı gelmezse TRIG/ECHO yerini değiştirip yeniden dene
+// -------------------------------------------------------------------------
+//  HC-SR04 pin bulma
+//  Kartlara göre ultrasonik soketi farklı pinlere gidebilir. Robot açılınca
+//  boştaki pinlerden her biri sırayla TRIG yapılır; tetiklemeden hemen sonra
+//  LOW'dan HIGH'a geçen pin ECHO'dur (HC-SR04 yankı beklerken ECHO'yu HIGH yapar).
+// -------------------------------------------------------------------------
+const uint8_t US_CAND[] = { 8, 7, 12, 13, 11, 4, 3, 2, A3, A4, A5 };
+const uint8_t US_N = sizeof(US_CAND);
+bool usCandidate(uint8_t p) {
+#if BT_USE_SOFTSERIAL
+  if (p == BT_RX_PIN || p == BT_TX_PIN) return false;
+#else
+  (void)p;
+#endif
+  return true;
+}
+void restoreAuxPins() {
+  pinMode(PIN_BTN, BTN_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
+  pinMode(PIN_BUZZ, OUTPUT); digitalWrite(PIN_BUZZ, LOW);
+  if (cfgFlags & 32) pinMode(PIN_SERVO, OUTPUT);
+}
+// trig pinini tetikle, yükselen kenar veren aday pini döndür (yoksa 255)
+uint8_t usProbe(uint8_t trig) {
+  for (uint8_t i = 0; i < US_N; i++) if (US_CAND[i] != trig && usCandidate(US_CAND[i])) pinMode(US_CAND[i], INPUT_PULLUP);
+  pinMode(trig, OUTPUT); digitalWrite(trig, LOW);
+  delayMicroseconds(50);
+  uint16_t wasHigh = 0;
+  for (uint8_t i = 0; i < US_N; i++) if (US_CAND[i] != trig && digitalRead(US_CAND[i]) == HIGH) wasHigh |= (1 << i);
+  digitalWrite(trig, HIGH); delayMicroseconds(10); digitalWrite(trig, LOW);
+  uint8_t found = 255;
+  unsigned long t0 = micros();
+  while (found == 255 && micros() - t0 < 3000UL) {
+    for (uint8_t i = 0; i < US_N; i++) {
+      uint8_t c = US_CAND[i];
+      if (c == trig || (wasHigh & (1 << i)) || !usCandidate(c)) continue;
+      if (digitalRead(c) == HIGH) { found = c; break; }
+    }
+  }
+  delay(45);                                   // yankı süresinin bitmesini bekle
+  return found;
+}
+bool sonarDetect() {
+  bool ok = false;
+  for (uint8_t i = 0; i < US_N && !ok; i++) {
+    uint8_t t = US_CAND[i];
+    if (!usCandidate(t)) continue;
+    uint8_t e = usProbe(t);
+    if (e == 255) continue;
+    if (usProbe(t) != e || usProbe(t) != e) continue;   // 3 kez aynı sonucu ver
+    pinTrig = t; pinEcho = e; ok = true;
+  }
+  if (!ok) { pinTrig = PIN_TRIG; pinEcho = PIN_ECHO; }
+  for (uint8_t i = 0; i < US_N; i++) if (usCandidate(US_CAND[i])) pinMode(US_CAND[i], INPUT);
+  restoreAuxPins();
+  sonarPins();
+  sonarOk = ok;
+  LINK.print(F("I,US,"));
+  if (ok) { LINK.print(pinTrig); LINK.print(','); LINK.println(pinEcho); }
+  else LINK.println(F("NONE"));
+  return ok;
+}
+
+// Sensör bulunamadıysa, robot dururken ara sıra tekrar ara (kablo sonradan takılmış olabilir)
 void sonarAutoDetect(int d) {
+  if (d > 0) { sonarOk = true; sonarMiss = 0; return; }
   if (sonarOk) return;
-  if (d > 0) { sonarOk = true; return; }
-  if (++sonarMiss >= 30) {         // ~1,8 sn yankı yok
+  if (++sonarMiss >= 80 && curL == 0 && curR == 0 && mode == MODE_MANUAL) {   // ~5 sn
     sonarMiss = 0;
-    uint8_t t = pinTrig; pinTrig = pinEcho; pinEcho = t;
-    sonarPins();
+    sonarDetect();
   }
 }
 
@@ -219,6 +281,8 @@ bool buttonDown() {
 // Yazılımsal servo: Timer1 (D9/D10 PWM) bozulmasın diye Servo.h kullanılmaz.
 void servoWrite(int angle) {
   angle = constrain(angle, 0, 180);
+  if (!(cfgFlags & 32)) { servoAngle = angle; return; }   // servo yok (MEBKİT varsayılanı): D11'e dokunma
+  pinMode(PIN_SERVO, OUTPUT);
   int delta = abs(angle - servoAngle);
   unsigned int ms = 120 + delta * 4;
   int us = map(angle, 0, 180, SERVO_MIN_US, SERVO_MAX_US);
@@ -386,7 +450,10 @@ void handleCommand(char* s) {
     case 'W': watchdogMs = (unsigned int)max(200L, a[0]); break;
     case 'K': cfgFlags = (uint8_t)a[0]; cfgTrim = constrain((int)a[1], -40, 40); applyMotors(); break;
     case 'P': LINK.print(F("P,")); LINK.println(a[0]); break;
-    case 'I': LINK.println(F("I,MEBKIT,1.0")); break;
+    case 'I': LINK.println(F("I,MEBKIT,1.2")); LINK.print(F("I,US,"));
+              if (sonarOk) { LINK.print(pinTrig); LINK.print(','); LINK.println(pinEcho); } else LINK.println(F("NONE"));
+              break;
+    case 'D': setMotors(0, 0); sonarDetect(); break;
     default:  LINK.println(F("E,CMD")); break;
   }
 }
@@ -423,8 +490,6 @@ void sendTelemetry() {
 void setup() {
   pinMode(PIN_M1A, OUTPUT); pinMode(PIN_M1B, OUTPUT);
   pinMode(PIN_M2A, OUTPUT); pinMode(PIN_M2B, OUTPUT);
-  sonarPins();
-  pinMode(PIN_SERVO, OUTPUT);
   pinMode(PIN_BUZZ, OUTPUT);
   pinMode(PIN_BTN, BTN_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
   pinMode(PIN_LINE_L, INPUT); pinMode(PIN_LINE_C, INPUT); pinMode(PIN_LINE_R, INPUT);
@@ -432,10 +497,11 @@ void setup() {
 
   LINK.begin(BT_BAUD);
   randomSeed(analogRead(A3));
-  servoAngle = 0;
-  servoWrite(90);
-  beep(1800, 80); delay(120); beep(2400, 80);
-  LINK.println(F("I,MEBKIT,1.0"));
+  servoAngle = 90;                 // MEBKİT'te servo yok; ayarlarda açılırsa kullanılır
+  LINK.println(F("I,MEBKIT,1.2"));
+  sonarDetect();                   // ultrasonik sensörün pinlerini bul
+  beep(1800, 80); delay(120);
+  beep(sonarOk ? 2400 : 900, sonarOk ? 80 : 300);   // sensör yoksa kalın uzun bip
   lastAccMs = millis();
 }
 

@@ -117,7 +117,7 @@
     get truth() {
       const noise = MK.Settings.get('simNoise');
       return {
-        maxSpeed: noise ? 44 : 45, deadzone: 60, wheelBase: 16.6,
+        maxSpeed: noise ? 44 : 45, deadzone: 60, wheelBase: 14.5,
         leftGain: noise ? 0.988 : 1, rightGain: 1, turnSlip: noise ? 0.97 : 1, noise,
       };
     }
@@ -144,7 +144,7 @@
     }
     sensorPose() {
       const p = this.pose;
-      return { x: p.x + 10.5 * Math.cos(p.th), y: p.y + 10.5 * Math.sin(p.th) };
+      return { x: p.x + 16 * Math.cos(p.th), y: p.y + 16 * Math.sin(p.th) };
     }
     measure() {
       const T = this.truth;
@@ -183,7 +183,7 @@
     }
     /* Çarpışmada robotu engelin dışına it (duvar boyunca kayar) */
     resolve(x, y) {
-      const R = 11.5;
+      const R = 13.5;
       for (let it = 0; it < 4; it++) {
         let hit = false;
         for (const [x1, y1, x2, y2] of this.world.segs) {
@@ -204,7 +204,7 @@
       return this.collides(x, y) ? null : [x, y];
     }
     collides(x, y) {
-      for (const s of this.world.segs) if (distPointSeg(x, y, s[0], s[1], s[2], s[3]) < 11.5) return true;
+      for (const s of this.world.segs) if (distPointSeg(x, y, s[0], s[1], s[2], s[3]) < 13.5) return true;
       return false;
     }
     physics(dt) {
@@ -225,8 +225,10 @@
       const nx = p.x + v * Math.cos(thMid) * dt;
       const ny = p.y + v * Math.sin(thMid) * dt;
       p.th += w * dt;
-      const res = this.resolve(nx, ny);
-      if (res) { p.x = res[0]; p.y = res[1]; }
+      // gövde merkezi aksın ~4 cm önünde (sensör ve sarhoş teker önde)
+      const ox = 4 * Math.cos(p.th), oy = 4 * Math.sin(p.th);
+      const res = this.resolve(nx + ox, ny + oy);
+      if (res) { p.x = res[0] - ox; p.y = res[1] - oy; }
       const last = this.trail[this.trail.length - 1];
       if (!last || Math.hypot(last[0] - p.x, last[1] - p.y) > 2) {
         this.trail.push([p.x, p.y]);
@@ -242,7 +244,7 @@
       this.physics(dt);
       if (this.busy) return;
 
-      if (n - this.lastSonarMs >= 50) { this.lastSonarMs = n; this.lastDist = this.measure(); }
+      if (n - this.lastSonarMs >= 60) { this.lastSonarMs = n; this.lastDist = this.measure(); }
       switch (this.mode) {
         case 1: this.runLine(); break;
         case 2: this.runAvoid(); break;
@@ -382,7 +384,8 @@
         case 'W': this.watchdogMs = Math.max(200, a[0] || 700); break;
         case 'K': this.cfgFlags = a[0] || 0; this.cfgTrim = clamp(a[1] || 0, -40, 40); this.applyMotors(); break;
         case 'P': this.send(`P,${a[0] || 0}`); break;
-        case 'I': this.send('I,MEBKIT-SIM,1.0'); break;
+        case 'I': this.send('I,MEBKIT-SIM,1.2'); this.send('I,US,8,7'); break;
+        case 'D': this.setMotors(0, 0); this.send('I,US,8,7'); break;
         default: this.send('E,CMD');
       }
     }

@@ -476,7 +476,7 @@
         ctx.strokeStyle = 'rgba(255,255,255,0.45)';
         ctx.setLineDash([3 / sc * 2, 3 / sc * 2]);
         ctx.lineWidth = 1.2 / sc;
-        roundRect(ctx, -9.7, -12, 19.4, 22.5, 3); ctx.stroke();
+        roundRect(ctx, -9.8, -16.5, 19.6, 26.5, 4); ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
         return;

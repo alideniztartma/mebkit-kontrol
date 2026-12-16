@@ -146,11 +146,13 @@
       $('#btnDisconnect').classList.remove('hidden');
       $('#mapEmpty').classList.add('hidden');
       $('#app').classList.remove('offline');
+      this._renderUsInfo();
       $$('#btnBle,#btnSerial,#btnSim').forEach((b) => b.classList.toggle('on', b.dataset.kind === this.link.kind));
       if (this.sheet === 'connect') this.openSheet(null);
     }
     _onClose() {
       this._sonarWarned = false; this._sonarZeroSince = 0;
+      this.usPins = undefined; this._echoSeen = false; this.fwVersion = null;
       this.connected = false;
       this.link = null;
       this._stopAutomation();
@@ -160,6 +162,7 @@
       $('#btnDisconnect').classList.add('hidden');
       $('#mapEmpty').classList.remove('hidden');
       $('#app').classList.add('offline');
+      this._renderUsInfo();
       $$('#btnBle,#btnSerial,#btnSim').forEach((b) => b.classList.remove('on'));
       this.isSim = false;
     }
@@ -198,7 +201,7 @@
             this._sonarZeroSince = this._sonarZeroSince || now;
             if (now - this._sonarZeroSince > 6000) {
               this._sonarWarned = true;
-              toast('Mesafe sensöründen ses gelmiyor. TRIG→D8, ECHO→D7, VCC→5V, GND bağlantılarını kontrol et ve robot yazılımının güncel olduğundan emin ol.', 'warn', 9000);
+              toast('Mesafe sensöründen ölçüm gelmiyor. Robot yazılımının güncel olduğundan ve sensörün 4 kablosunun takılı olduğundan emin ol; Sensör sekmesinde “Sensörü ara”ya bas.', 'warn', 9000);
               this.log('Sonar yankı almıyor (mesafe sürekli 0).', 'err');
             }
           }
@@ -227,7 +230,24 @@
           return;
         }
         case 'I':
-          this.log(`Robot yazılımı: ${p.slice(1).join(' ')}`, 'sys');
+          if (p[1] === 'US') {
+            const pin = (n) => (n >= 14 ? 'A' + (n - 14) : 'D' + n);
+            if (p[2] === 'NONE') {
+              this.usPins = false;
+              this.log('Ultrasonik sensör bulunamadı (hiçbir pinde cevap yok).', 'err');
+              toast('Mesafe sensörü bulunamadı. Sensörün 4 kablosunun da (Vcc→5V, Trig, Echo, Gnd→GND) MEBKİT kartındaki ULTRASONIC soketine doğru sırayla takılı olduğunu kontrol et, sonra Sensör sekmesinden “Sensörü ara”ya bas.', 'err', 12000);
+            } else {
+              this.usPins = { trig: +p[2], echo: +p[3] };
+              this.log(`Ultrasonik sensör bulundu: TRIG=${pin(+p[2])}, ECHO=${pin(+p[3])}`, 'sys');
+              if (this._usSearch) toast(`Mesafe sensörü bulundu (TRIG ${pin(+p[2])}, ECHO ${pin(+p[3])}).`, 'ok');
+            }
+            this._usSearch = false;
+            this._renderUsInfo();
+            break;
+          }
+          this.fwVersion = p.slice(1).join(' ');
+          this.log(`Robot yazılımı: ${this.fwVersion}`, 'sys');
+          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.2) toast('Robottaki yazılım eski. Mesafe sensörünün çalışması için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle.', 'warn', 10000);
           break;
         case 'E':
           if (p[1] === 'BTN') {
@@ -872,6 +892,11 @@
       $('#btnScan').onclick = () => this.scan();
       $('#btnCenterServo').onclick = () => this.setServo(90);
       $('#btnRadarClear').onclick = () => this.radar.clear();
+      $('#btnUsFind').onclick = () => {
+        if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
+        this._usSearch = true; this.send('S'); this.send('D');
+        toast('Sensör aranıyor…', 'info');
+      };
       if ($('#heroBot')) MK.heroBot($('#heroBot'));
       const sp = $('#speed');
       sp.value = S.get('driveSpeed');
@@ -959,6 +984,13 @@
       window.addEventListener('beforeunload', () => { if (this.connected) this.send('S'); this._autosave(true); });
       this._renderMode();
       this._renderSensorMode();
+    }
+    _renderUsInfo() {
+      const el = $('#usInfo');
+      if (!el) return;
+      const pin = (n) => (n >= 14 ? 'A' + (n - 14) : 'D' + n);
+      const u = this.usPins;
+      el.innerHTML = !this.connected ? 'Robot bağlı değil' : u === false ? '<b class="bad">Sensör bulunamadı</b>' : u ? `Bulundu · TRIG <b>${pin(u.trig)}</b> · ECHO <b>${pin(u.echo)}</b>` : 'Bilinmiyor (eski robot yazılımı?)';
     }
     _renderSensorMode() {
       const onServo = S.get('sonarOnServo');
@@ -1112,7 +1144,8 @@
       const connected = this.connected;
       // mesafe
       const d = connected ? t.dist : 0;
-      $('#distVal').textContent = !connected ? '–' : d > 0 ? d : '∞';
+      if (d > 0) this._echoSeen = true;
+      $('#distVal').textContent = !connected ? '–' : d > 0 ? d : this.usPins === false ? 'yok' : this._echoSeen ? '∞' : '–';
       $('#distChip').classList.toggle('danger', connected && d > 0 && d < st.brakeDist);
       // çizgi sensörü
       $('#lsL').classList.toggle('on', connected && !!(t.bits & 4));

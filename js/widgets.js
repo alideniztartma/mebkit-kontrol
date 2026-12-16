@@ -4,7 +4,9 @@
   const { clamp, rad } = MK;
 
   /* ---------- MEBKİT robot çizimi (üstten görünüm, ölçüler cm) ----------
-     Çağırmadan önce ctx: 1 birim = 1 cm, robot merkezi orijinde, ileri = -y olacak şekilde dönüştürülmeli. */
+     Gerçek MEBKİT: 2 tekerlek (sarı TT motor) + önde sarhoş teker, siyah alt plaka,
+     şeffaf akrilik üst plaka, arkada Arduino + mavi MEBKİT kartı, önde HC-SR04.
+     Orijin = tekerlek aksının ortası (robot bu noktanın etrafında döner), ileri = -y. */
   function rr(c, x, y, w, h, r) {
     c.beginPath();
     c.moveTo(x + r, y);
@@ -14,23 +16,62 @@
     c.arcTo(x, y, x + w, y, r);
     c.closePath();
   }
-  const ROBOT = { len: 24, wid: 19.5 };
+  const ROBOT = { front: 18, back: 9.5, half: 9.6 };
+  function platePath(c, inset = 0) {
+    // akrilik plaka: arkası yuvarlak, tekerlek hizasında girinti, önü düz
+    const w = 7 - inset;
+    c.beginPath();
+    c.moveTo(-w + 1.5, -15.2 + inset);
+    c.lineTo(w - 1.5, -15.2 + inset);
+    c.quadraticCurveTo(w, -15.2 + inset, w, -13.5 + inset);
+    c.lineTo(w, -4.6);
+    c.lineTo(w - 1.4, -3.6);
+    c.lineTo(w - 1.4, 3.6);
+    c.lineTo(w, 4.4);
+    c.quadraticCurveTo(w + 0.3, 9.6 - inset, 0, 9.8 - inset);
+    c.quadraticCurveTo(-w - 0.3, 9.6 - inset, -w, 4.4);
+    c.lineTo(-w + 1.4, 3.6);
+    c.lineTo(-w + 1.4, -3.6);
+    c.lineTo(-w, -4.6);
+    c.lineTo(-w, -13.5 + inset);
+    c.quadraticCurveTo(-w, -15.2 + inset, -w + 1.5, -15.2 + inset);
+    c.closePath();
+  }
   function drawMebkit(c, o = {}) {
-    const px = o.px || 0.1; // 1 ekran pikselinin cm karşılığı (ince çizgiler için)
+    const px = o.px || 0.1; // 1 ekran pikselinin cm karşılığı
     c.save();
     if (o.alpha != null) c.globalAlpha = o.alpha;
+    c.lineJoin = 'round';
     // gölge
-    const sh = c.createRadialGradient(0, 1.5, 2, 0, 1.5, 15);
+    const sh = c.createRadialGradient(0, -3, 3, 0, -3, 17);
     sh.addColorStop(0, 'rgba(0,0,0,0.55)');
     sh.addColorStop(1, 'rgba(0,0,0,0)');
     c.fillStyle = sh;
-    c.beginPath(); c.ellipse(0, 1.5, 13.5, 15.5, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(0, -3, 12.5, 17, 0, 0, Math.PI * 2); c.fill();
 
-    // tekerlekler (4WD): siyah lastik, sarı jant kenarı, dönen diş izi
-    const wheel = (x, y, phase) => {
-      const w = 3.2, h = 6.8;
-      c.fillStyle = '#2b2b30';
-      rr(c, x - w / 2, y - h / 2, w, h, 1.2); c.fill();
+    // siyah alt plaka
+    c.fillStyle = '#17171a';
+    c.strokeStyle = 'rgba(255,255,255,0.12)';
+    c.lineWidth = Math.max(0.2, px);
+    platePath(c, 0.6); c.fill(); c.stroke();
+
+    // sarhoş teker (önde, altta)
+    c.fillStyle = '#3a3a40';
+    c.beginPath(); c.arc(0, -11.2, 1.3, 0, Math.PI * 2); c.fill();
+
+    // sarı TT motorlar (aks hizasında, içte)
+    c.fillStyle = '#f0c22a';
+    rr(c, -6.4, -1.3, 4.6, 2.6, 0.6); c.fill();
+    rr(c, 1.8, -1.3, 4.6, 2.6, 0.6); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.35)';
+    rr(c, -2.6, -0.9, 0.9, 1.8, 0.3); c.fill();
+    rr(c, 1.7, -0.9, 0.9, 1.8, 0.3); c.fill();
+
+    // tekerlekler: siyah lastik, dönen diş izi, dışta sarı jant
+    const wheel = (x, phase) => {
+      const w = 2.7, h = 6.6, y = 0;
+      c.fillStyle = '#26262b';
+      rr(c, x - w / 2, y - h / 2, w, h, 1.1); c.fill();
       c.strokeStyle = 'rgba(255,255,255,0.22)';
       c.lineWidth = Math.max(0.2, px);
       c.stroke();
@@ -40,95 +81,92 @@
       c.lineWidth = 0.4;
       const off = ((phase % 1.1) + 1.1) % 1.1;
       c.beginPath();
-      for (let k = -h / 2 - 1.1 + off; k < h / 2 + 1.1; k += 1.1) { c.moveTo(x - w / 2, k + y); c.lineTo(x + w / 2, k + y + 0.35); }
+      for (let k = -h / 2 - 1.1 + off; k < h / 2 + 1.1; k += 1.1) {
+        c.moveTo(x - w / 2, k); c.lineTo(x, k + 0.45); c.lineTo(x + w / 2, k);
+      }
       c.stroke();
       c.restore();
-      // sarı jant (dış yüzde görünen kenar)
-      c.fillStyle = '#f2c230';
       const side = x > 0 ? 1 : -1;
-      rr(c, x + side * (w / 2) - (side > 0 ? 0.8 : 0), y - h / 2 + 0.9, 0.8, h - 1.8, 0.3); c.fill();
+      c.fillStyle = '#f2c230';
+      rr(c, x + side * (w / 2) - (side > 0 ? 0.7 : 0), -2.4, 0.7, 4.8, 0.3); c.fill();
     };
-    const wx = 8.4, wy = 6;
-    wheel(-wx, -wy, o.phaseL || 0); wheel(-wx, wy, o.phaseL || 0);
-    wheel(wx, -wy, o.phaseR || 0); wheel(wx, wy, o.phaseR || 0);
+    wheel(-8.4, o.phaseL || 0);
+    wheel(8.4, o.phaseR || 0);
 
-    // alt şase (mavi) ve sarı TT motorları
-    c.fillStyle = '#1d5fc4';
-    rr(c, -6.6, -10.2, 13.2, 20.4, 2.4); c.fill();
-    c.fillStyle = '#f0b62a';
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) { rr(c, sx > 0 ? 3.8 : -6.6, sy * wy - 1.1, 2.8, 2.2, 0.5); c.fill(); }
-
-    // Arduino + motor sürücü kartı (yeşil)
-    c.fillStyle = '#0f6b4a';
-    rr(c, -3, -1.2, 6, 7.2, 0.5); c.fill();
-    c.fillStyle = '#1a1a1a';
-    c.fillRect(-2.6, -0.8, 0.5, 5.4); c.fillRect(2.1, -0.8, 0.5, 5.4); // pin başlıkları
-    c.fillStyle = '#c9ccd1';
-    c.fillRect(-1, 5.1, 2, 1.1); // USB
-    // HM-10 (mavi küçük kart)
-    c.fillStyle = '#2a63d8';
-    rr(c, 0.7, 0.4, 1.3, 2.6, 0.2); c.fill();
-
-    // renkli kablolar
-    c.lineCap = 'round';
-    c.lineWidth = 0.42;
-    const wires = [['#ff7a1a', -1.6, -1.2, -2.2, -6, -1.5, -9.2], ['#e23b3b', -0.6, -1.2, -0.4, -5.8, -0.5, -9.2], ['#f5d33c', 0.4, -1.2, 0.8, -6.2, 0.5, -9.2], ['#7a4a1e', 1.4, -1.2, 2.4, -5.6, 1.5, -9.2]];
-    for (const [col, x0, y0, cx, cy, x1, y1] of wires) {
-      c.strokeStyle = col;
-      c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo(cx, cy, x1, y1); c.stroke();
+    // çizgi sensörü kartı (önde, altta; kırmızı LED'ler)
+    c.fillStyle = '#101012';
+    rr(c, -3.4, -14.6, 6.8, 2.6, 0.4); c.fill();
+    for (const lx of [-2.2, 0, 2.2]) {
+      const g = c.createRadialGradient(lx, -13.3, 0, lx, -13.3, 1.3);
+      g.addColorStop(0, 'rgba(255,60,60,0.95)'); g.addColorStop(1, 'rgba(255,60,60,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(lx, -13.3, 1.3, 0, Math.PI * 2); c.fill();
     }
-    c.strokeStyle = '#e23b3b';
-    c.beginPath(); c.moveTo(-3, 2); c.quadraticCurveTo(-5.5, 2.5, -5.2, 5.5); c.stroke();
-    c.strokeStyle = '#1a1a1a';
-    c.beginPath(); c.moveTo(3, 2); c.quadraticCurveTo(5.5, 2.5, 5.2, 5.5); c.stroke();
 
-    // servo (arkada, mavi)
-    c.fillStyle = '#2f73e6';
-    rr(c, -1.25, 7, 2.5, 2.4, 0.3); c.fill();
-    c.fillStyle = '#e8e8ea';
-    c.beginPath(); c.arc(0, 7.6, 0.55, 0, Math.PI * 2); c.fill();
+    // arkada Arduino + mavi MEBKİT kartı
+    c.fillStyle = '#1e56b8';
+    rr(c, -4.6, 1.2, 9.2, 6.6, 0.5); c.fill();
+    c.fillStyle = '#0e0e10';
+    c.fillRect(-4.2, 1.6, 0.6, 5.8); c.fillRect(3.6, 1.6, 0.6, 5.8);     // pin başlıkları
+    c.fillStyle = '#111';
+    c.beginPath(); c.arc(-1.6, 5.4, 1.1, 0, Math.PI * 2); c.fill();      // buzzer
+    c.fillStyle = '#2aa36b';
+    rr(c, -4.3, 7.6, 2, 1.2, 0.2); c.fill(); rr(c, 2.3, 7.6, 2, 1.2, 0.2); c.fill(); // motor klemensleri
+    c.fillStyle = '#5aa0ff';
+    c.beginPath(); c.arc(-3.2, 8.4, 0.3, 0, Math.PI * 2); c.fill();      // güç LED'i
+    // HM-10 (dik takılı mavi modül)
+    c.fillStyle = '#3d7bea';
+    rr(c, -0.6, 1.6, 2.4, 0.7, 0.15); c.fill();
 
-    // şeffaf akrilik üst plaka (ön kısmı yuvarlatılmış)
-    c.fillStyle = 'rgba(190,220,255,0.10)';
+    // kablolar: karttan ön sensöre 4 renkli kablo, motor kabloları
+    c.lineCap = 'round';
+    c.lineWidth = 0.38;
+    [['#f5d33c', 1.2], ['#3ab06a', 1.7], ['#2f7fe6', 2.2], ['#ff8a2a', 2.7]].forEach(([col, x0], i) => {
+      c.strokeStyle = col;
+      c.beginPath(); c.moveTo(x0, 1.4); c.bezierCurveTo(x0 + 2.5, -4, 3.8 - i * 0.3, -9, 0.9 + i * 0.45 - 0.7, -15.6); c.stroke();
+    });
+    c.lineWidth = 0.42;
+    for (const [col, sx] of [['#e23b3b', -1], ['#1a1a1a', -1], ['#e23b3b', 1], ['#1a1a1a', 1]]) {
+      c.strokeStyle = col;
+      const k = col === '#e23b3b' ? 0 : 0.5;
+      c.beginPath(); c.moveTo(sx * (3.3 + k), 8.2); c.quadraticCurveTo(sx * 6.2, 6, sx * (4.4 + k), 1.3); c.stroke();
+    }
+
+    // şeffaf akrilik üst plaka
+    c.fillStyle = 'rgba(190,220,255,0.08)';
     c.strokeStyle = 'rgba(225,240,255,0.55)';
-    c.lineWidth = Math.max(0.25, px * 1.2);
-    c.beginPath();
-    c.moveTo(-7.2, 8.8);
-    c.lineTo(-7.2, -6);
-    c.quadraticCurveTo(-7.2, -11.8, 0, -11.8);
-    c.quadraticCurveTo(7.2, -11.8, 7.2, -6);
-    c.lineTo(7.2, 8.8);
-    c.quadraticCurveTo(7.2, 10.2, 5.8, 10.2);
-    c.lineTo(-5.8, 10.2);
-    c.quadraticCurveTo(-7.2, 10.2, -7.2, 8.8);
-    c.closePath();
-    c.fill(); c.stroke();
-    // akrilik parlama
-    c.strokeStyle = 'rgba(255,255,255,0.22)';
-    c.beginPath(); c.moveTo(-5.6, -5); c.quadraticCurveTo(-5.4, -9.6, -1.5, -10.4); c.stroke();
-    // köşe vidaları
+    c.lineWidth = Math.max(0.22, px * 1.2);
+    platePath(c, 0); c.fill(); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.2)';
+    c.beginPath(); c.moveTo(-5.4, -12.8); c.lineTo(-2.4, -14.2); c.stroke();
+    // altıgen delikler ve vidalar
+    c.strokeStyle = 'rgba(225,240,255,0.25)';
+    for (const hx of [-3, 0, 3]) {
+      c.beginPath();
+      for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; const X = hx + Math.cos(a) * 1.05, Y = -7.4 + Math.sin(a) * 1.05; k ? c.lineTo(X, Y) : c.moveTo(X, Y); }
+      c.closePath(); c.stroke();
+    }
     c.fillStyle = '#b8bcc4';
-    for (const [x, y] of [[-5.9, 8.6], [5.9, 8.6], [-5.9, -5.4], [5.9, -5.4]]) { c.beginPath(); c.arc(x, y, 0.42, 0, Math.PI * 2); c.fill(); }
+    for (const [x, y] of [[-5.6, 7.4], [5.6, 7.4], [-5.8, -13.6], [5.8, -13.6]]) { c.beginPath(); c.arc(x, y, 0.4, 0, Math.PI * 2); c.fill(); }
 
-    // ön: HC-SR04 ultrasonik sensör ("gözler")
+    // ön: HC-SR04 (akrilik tutucuda, ileri bakar)
     c.save();
-    c.translate(0, -10.4);
+    c.translate(0, -16.2);
     if (o.sensorRot) c.rotate(o.sensorRot);
-    c.fillStyle = '#16527a';
-    rr(c, -2.4, -1.1, 4.8, 2.2, 0.3); c.fill();
+    c.fillStyle = 'rgba(225,240,255,0.18)';
+    rr(c, -2.9, -0.2, 5.8, 1.6, 0.3); c.fill();                        // akrilik tutucu
+    c.fillStyle = '#163d72';
+    rr(c, -2.25, -0.55, 4.5, 0.75, 0.15); c.fill();                     // kart (yandan ince görünür)
     for (const ex of [-1.3, 1.3]) {
       c.fillStyle = '#c9ced6';
-      c.beginPath(); c.arc(ex, -0.5, 0.95, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#3a3d44';
-      c.beginPath(); c.arc(ex, -0.5, 0.62, 0, Math.PI * 2); c.fill();
+      rr(c, ex - 0.8, -1.75, 1.6, 1.25, 0.25); c.fill();                // gümüş silindirler
       c.fillStyle = o.eye || 'rgba(212,255,58,0.95)';
-      c.beginPath(); c.arc(ex, -0.5, 0.22, 0, Math.PI * 2); c.fill();
+      c.fillRect(ex - 0.55, -1.85, 1.1, 0.22);
     }
     c.restore();
 
     // yön oku
     c.fillStyle = o.accent || '#d4ff3a';
-    c.beginPath(); c.moveTo(0, -15); c.lineTo(-1.6, -12.9); c.lineTo(1.6, -12.9); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(0, -20.6); c.lineTo(-1.5, -18.6); c.lineTo(1.5, -18.6); c.closePath(); c.fill();
     c.restore();
   }
 
@@ -229,10 +267,11 @@
         c.beginPath(); c.arc(cx - L * Math.sin(rel), cy - L * Math.cos(rel), 4, 0, Math.PI * 2); c.fill();
         c.font = '600 11px ui-monospace, monospace';
         c.textAlign = 'center';
-        c.fillText(`${this.live.d} cm`, cx - (L + 14) * Math.sin(rel), cy - (L + 14) * Math.cos(rel) + 4);
+        const LL = L > R - 22 ? L - 16 : L + 14;
+        c.fillText(`${this.live.d} cm`, cx - LL * Math.sin(rel) + 22, cy - LL * Math.cos(rel) + 4);
       }
       // robot
-      const sc = Math.max(1.6, R / 60);
+      const sc = Math.max(1.4, R / 70);
       c.save();
       c.translate(cx, cy);
       c.scale(sc, sc);
@@ -253,8 +292,8 @@
         ph -= (t - last) / 1000 * 6;
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
         c.clearRect(0, 0, w, h);
-        const s = Math.min(w, h) / 34;
-        c.translate(w / 2, h / 2 + 1.5 * s);
+        const s = Math.min(w, h) / 44;
+        c.translate(w / 2, h / 2 + 4.5 * s);
         c.rotate(Math.sin(t / 1600) * 0.12);
         c.scale(s, s);
         drawMebkit(c, { px: 1 / s, phaseL: ph, phaseR: ph });
