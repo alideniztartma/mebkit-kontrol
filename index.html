@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <div class="app" id="app">
+  <div class="app offline" id="app">
     <canvas id="map"></canvas>
 
     <!-- Üst bilgi çubuğu -->
@@ -59,6 +59,7 @@
 
     <!-- Bağlı değilken -->
     <div class="empty" id="mapEmpty">
+      <canvas class="hero-bot" id="heroBot"></canvas>
       <div class="empty-title">Robot bağlı değil</div>
       <p>MEBKİT robotuna Bluetooth ile bağlan ya da simülatörle dene.</p>
       <button class="btn primary block" data-act="ble"><i data-icon="bluetooth"></i>Bluetooth ile bağlan</button>
@@ -72,6 +73,7 @@
         <button class="row-btn" id="btnBle"><i data-icon="bluetooth"></i><span><b>Bluetooth</b><small>MEBKİT üzerindeki HM-10 modülü</small></span></button>
         <button class="row-btn" id="btnSerial"><i data-icon="usb"></i><span><b>USB / COM</b><small>Kablo veya klasik Bluetooth (bilgisayar)</small></span></button>
         <button class="row-btn" id="btnSim"><i data-icon="sim"></i><span><b>Simülatör</b><small>Robot olmadan dene</small></span></button>
+        <div class="diag hidden" id="connDiag"></div>
         <button class="btn danger block hidden" id="btnDisconnect">Bağlantıyı kes</button>
       </div>
     </section>
@@ -134,11 +136,14 @@
       <div class="sheet-head"><h2>Sensörler</h2><button class="ibtn" data-sheet-close><i data-icon="x"></i></button></div>
       <div class="sheet-body">
         <canvas id="radar" class="radar"></canvas>
-        <div class="slider"><span>Sensör yönü</span><input type="range" id="servo" min="0" max="180" step="5" value="90"><b id="servoVal">90°</b></div>
+        <div class="radar-legend"><span><i class="lg live"></i>şu an</span><span><i class="lg pt"></i>ölçülen engel</span><span class="grow"></span><span id="radarRange">2 m</span></div>
+        <div class="slider servo-only"><span>Sensör yönü</span><input type="range" id="servo" min="0" max="180" step="5" value="90"><b id="servoVal">90°</b></div>
         <div class="grid2">
-          <button class="btn primary" id="btnScan"><i data-icon="radar"></i>Çevreyi tara</button>
-          <button class="btn" id="btnCenterServo"><i data-icon="crosshair"></i>Ortala</button>
+          <button class="btn primary" id="btnScan"><i data-icon="radar"></i><span>Çevreyi tara</span></button>
+          <button class="btn servo-only" id="btnCenterServo"><i data-icon="crosshair"></i>Ortala</button>
+          <button class="btn" id="btnRadarClear"><i data-icon="trash"></i>Temizle</button>
         </div>
+        <p class="hint">Mesafe sensörü robotun önünde sabit. Tarama sırasında robot yavaşça kendi etrafında bir tur döner ve çevresini haritaya çizer. Sensör servoya takılıysa Ayarlar → Sensörler’den değiştir.</p>
 
         <div class="label">Çizgi sensörü · Buton</div>
         <div class="line-row">
@@ -216,6 +221,25 @@
 
         <div class="tab-pane" id="tabCalib">
           <p class="lead">Robotun nereye gittiğini doğru hesaplamak için birkaç ölçüm yap. Robotu düz ve boş bir zemine koy, yanına bir metre al.</p>
+          <div class="step">
+            <h4><span>0</span>Motor testi</h4>
+            <p>Robotu havaya kaldır, tekerlekler boşta dönsün. Her motoru çalıştır ve hangi taraftaki tekerleklerin hangi yöne döndüğünü seç. Uygulama motor ayarlarını kendisi yapar.</p>
+            <div class="mt-row">
+              <button class="btn" data-calib="m1"><i data-icon="play"></i>Motor 1</button>
+              <div class="mt-pick hidden" data-mt="m1">
+                <button data-side="L" data-dir="1">Sol ileri</button><button data-side="L" data-dir="-1">Sol geri</button>
+                <button data-side="R" data-dir="1">Sağ ileri</button><button data-side="R" data-dir="-1">Sağ geri</button>
+              </div>
+            </div>
+            <div class="mt-row">
+              <button class="btn" data-calib="m2"><i data-icon="play"></i>Motor 2</button>
+              <div class="mt-pick hidden" data-mt="m2">
+                <button data-side="L" data-dir="1">Sol ileri</button><button data-side="L" data-dir="-1">Sol geri</button>
+                <button data-side="R" data-dir="1">Sağ ileri</button><button data-side="R" data-dir="-1">Sağ geri</button>
+              </div>
+            </div>
+            <b class="res" id="calMotorRes"></b>
+          </div>
           <div class="step">
             <h4><span>1</span>Düz gitme</h4>
             <p>Robot 2 saniye ileri gider. Sağa kayıyorsa trimi artır, sola kayıyorsa azalt.</p>

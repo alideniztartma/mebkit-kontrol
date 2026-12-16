@@ -1,5 +1,5 @@
 /* Çevrimdışı kullanım için basit önbellek (ağ öncelikli) */
-const CACHE = 'mebkit-v2';
+const CACHE = 'mebkit-v3';
 const FILES = ['./', './index.html', './css/style.css', './js/util.js', './js/links.js', './js/sim.js', './js/grid.js', './js/map.js', './js/widgets.js', './js/app.js', './manifest.webmanifest', './icons/icon.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });

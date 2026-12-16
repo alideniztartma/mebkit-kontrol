@@ -209,7 +209,7 @@
         c.fillStyle = `rgba(242, 242, 243, ${a})`;
       } else if (v < 0) {
         const a = clamp(-v * 0.055, 0.035, 0.16);
-        c.fillStyle = `rgba(255, 255, 255, ${a * 0.8})`;
+        c.fillStyle = `rgba(255, 255, 255, ${a * 0.4})`;
       } else if (v > 0.05) {
         c.fillStyle = 'rgba(242, 242, 243, 0.12)';
       } else return;
@@ -433,7 +433,7 @@
       if (!app.connected) return;
       const S = MK.Settings.values;
       const p = app.displayPose;
-      const ang = app.beamAngle(p.th, tl.servo);
+      const ang = app.beamAngle(p.th, app._beamServo());
       const sx = p.x + S.sensorOffset * Math.cos(p.th), sy = p.y + S.sensorOffset * Math.sin(p.th);
       const d = tl.dist > 0 ? Math.min(tl.dist, 400) : S.noEchoFree || 80;
       const ctx = this.ctx;
@@ -476,40 +476,19 @@
         ctx.strokeStyle = 'rgba(255,255,255,0.45)';
         ctx.setLineDash([3 / sc * 2, 3 / sc * 2]);
         ctx.lineWidth = 1.2 / sc;
-        roundRect(ctx, -7.5, -11, 15, 21, 4); ctx.stroke();
+        roundRect(ctx, -9.7, -12, 19.4, 22.5, 3); ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
         return;
       }
-      // gölge/parıltı
-            // tekerlekler
-      ctx.fillStyle = '#3a3a40';
-      roundRect(ctx, -10.5, -3.5, 3, 7, 1); ctx.fill();
-      roundRect(ctx, 7.5, -3.5, 3, 7, 1); ctx.fill();
-      // gövde
-      ctx.fillStyle = '#16161a';
-      ctx.strokeStyle = '#f2f2f3';
-      ctx.lineWidth = 1.4 / sc * 1.4;
-      roundRect(ctx, -7.5, -11, 15, 21, 4);
-      ctx.fill();
-      ctx.stroke();
-      // üst plaka
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      roundRect(ctx, -5, -5, 10, 10, 2); ctx.fill();
-      // ultrasonik "gözler" (servo açısı ile döner)
-      const servo = opt.servo ?? 90;
-      const sa = MK.rad(servo - 90);
-      ctx.save();
-      ctx.translate(0, -8);
-      ctx.rotate(-sa);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillRect(-4.5, -2.5, 9, 2.2);
-      ctx.fillStyle = '#d4ff3a';
-      ctx.beginPath(); ctx.arc(-2.4, -2.6, 1.5, 0, Math.PI * 2); ctx.arc(2.4, -2.6, 1.5, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-      // yön oku
-      ctx.fillStyle = '#d4ff3a';
-      ctx.beginPath(); ctx.moveTo(0, -16); ctx.lineTo(-3, -12.5); ctx.lineTo(3, -12.5); ctx.closePath(); ctx.fill();
+      // gerçek ölçülerde MEBKİT çizimi (4 tekerlek, akrilik kasa, ultrasonik "gözler")
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - (this._wt || now)) / 1000); this._wt = now;
+      const tl = this.app.tele, on = this.app.connected;
+      this._phL = (this._phL || 0) - (on ? MK.wheelSpeed(tl.l) : 0) * dt;
+      this._phR = (this._phR || 0) - (on ? MK.wheelSpeed(tl.r) : 0) * dt;
+      const servo = MK.Settings.get('sonarOnServo') ? (opt.servo ?? 90) : 90;
+      MK.drawMebkit(ctx, { px: 1 / sc, phaseL: this._phL, phaseR: this._phR, sensorRot: -MK.rad(servo - 90) });
       ctx.restore();
     }
     _drawScaleBar() {

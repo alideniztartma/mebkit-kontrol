@@ -29,9 +29,10 @@ window.MK = window.MK || {};
 
   /* ---------------- Ayarlar ---------------- */
   const SCHEMA = [
-    { group: 'Motorlar', key: 'invertM1', label: 'Motor 1 (sol, D5/D6) yönünü ters çevir', type: 'bool', def: false },
-    { group: 'Motorlar', key: 'invertM2', label: 'Motor 2 (sağ, D9/D10) yönünü ters çevir — MEBKİT şemasında sağ motor ters bağlıdır', type: 'bool', def: true },
-    { group: 'Motorlar', key: 'swapMotors', label: 'Sol / sağ motorları yer değiştir', type: 'bool', def: false },
+    { group: 'Motorlar', key: 'invertM1', label: 'Motor 1 (D5/D6) yönünü ters çevir', type: 'bool', def: false },
+    { group: 'Motorlar', key: 'invertM2', label: 'Motor 2 (D9/D10) yönünü ters çevir', type: 'bool', def: true },
+    { group: 'Motorlar', key: 'swapMotors', label: 'Sol / sağ motorları yer değiştir', type: 'bool', def: true },
+    { group: 'Motorlar', key: 'motorHint', label: 'Emin değilsen Kalibrasyon → Motor testi bunları otomatik ayarlar.', type: 'note' },
     { group: 'Motorlar', key: 'trim', label: 'Düz gitme ayarı (trim %) — robot sağa kayıyorsa +, sola kayıyorsa −', type: 'range', min: -30, max: 30, step: 1, def: 0 },
 
     { group: 'Sürüş', key: 'driveSpeed', label: 'Normal sürüş hızı (PWM)', type: 'range', min: 60, max: 255, step: 5, def: 180 },
@@ -46,22 +47,26 @@ window.MK = window.MK || {};
 
     { group: 'Odometri / Kalibrasyon', key: 'maxSpeed', label: 'Tam hızda (255) çizgisel hız (cm/sn)', type: 'num', min: 5, max: 200, step: 0.5, def: 45 },
     { group: 'Odometri / Kalibrasyon', key: 'deadzone', label: 'Motor ölü bölge (bu PWM altında tekerler dönmez)', type: 'num', min: 0, max: 200, step: 1, def: 60 },
-    { group: 'Odometri / Kalibrasyon', key: 'wheelBase', label: 'Tekerlekler arası mesafe (cm)', type: 'num', min: 5, max: 40, step: 0.1, def: 13.5 },
+    { group: 'Odometri / Kalibrasyon', key: 'wheelBase', label: 'Tekerlekler arası mesafe (cm)', type: 'num', min: 5, max: 40, step: 0.1, def: 16.6 },
     { group: 'Odometri / Kalibrasyon', key: 'turnFactor', label: 'Dönüş düzeltme katsayısı', type: 'num', min: 0.2, max: 3, step: 0.01, def: 1 },
 
+    { group: 'Sensörler', key: 'sonarOnServo', label: 'Mesafe sensörü servo üzerinde (döner kafa). Kapalıysa sensör önde sabittir, tarama için robot kendi etrafında döner.', type: 'bool', def: false },
     { group: 'Sensörler', key: 'servoInvert', label: 'Servo ters takılı (0° = sol)', type: 'bool', def: false },
     { group: 'Sensörler', key: 'lineInvert', label: 'Çizgi sensörü mantığını ters çevir', type: 'bool', def: false },
-    { group: 'Sensörler', key: 'sensorOffset', label: 'Ultrasonik sensörün merkeze uzaklığı (cm)', type: 'num', min: 0, max: 30, step: 0.5, def: 8 },
+    { group: 'Sensörler', key: 'sensorOffset', label: 'Ultrasonik sensörün merkeze uzaklığı (cm)', type: 'num', min: 0, max: 30, step: 0.5, def: 10.5 },
     { group: 'Sensörler', key: 'usMaxRange', label: 'Haritaya işlenecek en uzak ölçüm (cm)', type: 'num', min: 40, max: 400, step: 10, def: 220 },
     { group: 'Sensörler', key: 'noEchoFree', label: 'Yankı gelmezse boş sayılacak mesafe (cm)', type: 'num', min: 0, max: 300, step: 10, def: 100 },
     { group: 'Sensörler', key: 'telemetryMs', label: 'Telemetri periyodu (ms)', type: 'num', min: 50, max: 1000, step: 10, def: 100 },
 
     { group: 'Harita / Navigasyon', key: 'cellSize', label: 'Harita hücre boyutu (cm) — değişince harita sıfırlanır', type: 'num', min: 2, max: 20, step: 1, def: 5 },
-    { group: 'Harita / Navigasyon', key: 'robotRadius', label: 'Robot yarıçapı (engel güvenlik payı, cm)', type: 'num', min: 5, max: 40, step: 1, def: 13 },
+    { group: 'Harita / Navigasyon', key: 'robotRadius', label: 'Robot yarıçapı (engel güvenlik payı, cm)', type: 'num', min: 5, max: 40, step: 1, def: 15 },
     { group: 'Harita / Navigasyon', key: 'navSpeed', label: 'Navigasyon ileri hızı (PWM)', type: 'range', min: 80, max: 255, step: 5, def: 170 },
     { group: 'Harita / Navigasyon', key: 'navTurnSpeed', label: 'Navigasyon dönüş hızı (PWM)', type: 'range', min: 80, max: 255, step: 5, def: 150 },
     { group: 'Harita / Navigasyon', key: 'goalTolerance', label: 'Hedefe varış toleransı (cm)', type: 'num', min: 2, max: 30, step: 1, def: 6 },
 
+    { group: 'Korna', key: 'activeBuzzer', label: 'Aktif buzzer (kendi sesi olan, 2 bacağı farklı uzunlukta). Açıkken buzzer tam güçle çalıştırılır.', type: 'bool', def: false },
+    { group: 'Korna', key: 'hornFreq', label: 'Korna frekansı (Hz) — pasif buzzer 2700–4000 Hz arasında en yüksek sesi verir', type: 'range', min: 1000, max: 5000, step: 100, def: 3200 },
+    { group: 'Korna', key: 'hornPhone', label: 'Korna telefondan da çalsın', type: 'bool', def: true },
     { group: 'Bağlantı', key: 'bleAllDevices', label: 'Bluetooth aramasında tüm cihazları göster', type: 'bool', def: false },
     { group: 'Bağlantı', key: 'serialBaud', label: 'USB / COM port hızı (baud)', type: 'num', min: 1200, max: 115200, step: 1, def: 9600 },
     { group: 'Bağlantı', key: 'watchdogMs', label: 'Bağlantı koparsa robotun duracağı süre (ms)', type: 'num', min: 200, max: 5000, step: 50, def: 700 },
@@ -82,6 +87,12 @@ window.MK = window.MK || {};
     this.values = Object.assign(this.defaults(), saved);
     // v2: MEBKİT bağlantı şemasında sağ motor ters döner -> varsayılan olarak düzelt
     if (!(this.values._v >= 2)) { this.values.invertM2 = true; this.values._v = 2; this.save(); }
+    if (!(this.values._v >= 3)) { this.values.swapMotors = true; this.values.sonarOnServo = false;
+      // 4 tekerlekli MEBKİT ölçüleri
+      if (this.values.wheelBase === 13.5) this.values.wheelBase = 16.6;
+      if (this.values.sensorOffset === 8) this.values.sensorOffset = 10.5;
+      if (this.values.robotRadius === 13) this.values.robotRadius = 15;
+      this.values._v = 3; this.save(); }
   };
   Settings.save = function () {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(this.values)); } catch (e) { /* yok say */ }
@@ -94,7 +105,7 @@ window.MK = window.MK || {};
     this.emit('change', k, v);
   };
   Settings.reset = function () {
-    this.values = Object.assign(this.defaults(), { _v: 2 });
+    this.values = Object.assign(this.defaults(), { _v: 3 });
     this.save();
     this.emit('change', '*');
   };

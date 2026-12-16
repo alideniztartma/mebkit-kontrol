@@ -30,12 +30,13 @@
      V <aci>            Servo açısı (0..180, 90 = ileri)
      U                  Tek mesafe ölçümü  -> "U,<cm>"
      C <a0> <a1> <adim> Radar taraması     -> "C,<aci>,<cm>" ... "C,E"
-     B <frekans> <ms>   Buzzer
+     B <frekans> <ms>   Buzzer (frekans 0 = aktif buzzer'ı tam güçle aç)
      A <mod> <hiz>      Otonom mod: 0 Manuel, 1 Çizgi İzle, 2 Engelden Kaç, 3 Takip Et
      T <ms>             Telemetri periyodu (0 = kapalı)
      W <ms>             Güvenlik (watchdog) süresi
      K <bayrak> <trim>  Ayar: bit0 Motor1 ters, bit1 Motor2 ters, bit2 sol/sağ değiş,
-                        bit3 servo ters, bit4 çizgi sensörü ters ; trim -40..40 (%)
+                        bit3 servo ters, bit4 çizgi sensörü ters,
+                        bit5 mesafe sensörü servo üzerinde ; trim -40..40 (%)
      P <n>              Ping -> "P,<n>"
      I                  Bilgi -> "I,MEBKIT,1.0"
    Telemetri:
@@ -84,7 +85,8 @@ enum { MODE_MANUAL = 0, MODE_LINE = 1, MODE_AVOID = 2, MODE_FOLLOW = 3 };
 
 // ---------------- Durum ----------------
 int curL = 0, curR = 0;               // mantıksal motor komutları
-uint8_t cfgFlags = 2;   // Varsayılan: sağ motor ters (şemaya göre karşılıklı takılı). Uygulama bağlanınca kendi ayarını gönderir.
+uint8_t cfgFlags = 6;   // Varsayılan: sol/sağ değiş + Motor 2 ters. Uygulama bağlanınca kendi ayarını gönderir.
+unsigned long buzzOffAt = 0;
 int cfgTrim = 0;
 uint8_t mode = MODE_MANUAL;
 int modeSpeed = 150;
@@ -107,7 +109,7 @@ int8_t lastTurn = 0;
 // engelden kaçma durum makinesi
 enum { AV_FWD, AV_BACK, AV_TURN };
 uint8_t avState = AV_FWD;
-unsigned long avUntil = 0;
+unsigned long avUntil = 0, avStart = 0;
 
 char rxBuf[48];
 uint8_t rxLen = 0;
@@ -232,7 +234,15 @@ int lookAt(int logicalAngle) {
   return d == 0 ? 400 : d;
 }
 
-void beep(int f, int ms) { tone(PIN_BUZZ, f, ms); }
+void beep(int f, int ms) {
+  if (f <= 0) {                      // aktif buzzer: düz HIGH = en yüksek ses
+    noTone(PIN_BUZZ);
+    digitalWrite(PIN_BUZZ, HIGH);
+    buzzOffAt = millis() + (unsigned long)ms;
+    if (buzzOffAt == 0) buzzOffAt = 1;
+  } else tone(PIN_BUZZ, f, ms);
+}
+bool sonarOnServo() { return (cfgFlags & 32) != 0; }
 
 // =========================================================================
 //  Radar taraması
@@ -298,17 +308,28 @@ void runAvoid() {
     case AV_BACK:
       if (now >= avUntil) {
         setMotors(0, 0);
-        int dl = lookAt(160);
-        int dr = lookAt(20);
-        servoWrite(physAngle(90));
-        int dir = (dl >= dr) ? 1 : -1;        // 1 = sola dön
+        int dir;
+        if (sonarOnServo()) {
+          int dl = lookAt(160);
+          int dr = lookAt(20);
+          servoWrite(physAngle(90));
+          dir = (dl >= dr) ? 1 : -1;          // 1 = sola dön
+        } else {
+          dir = random(2) ? 1 : -1;           // sabit sensör: rastgele yöne dön, önü açılınca dur
+        }
         setMotors(-dir * s, dir * s);
-        avUntil = millis() + 350 + random(250);
+        avStart = millis();
+        avUntil = avStart + 350 + random(250);
         avState = AV_TURN;
       }
       break;
     case AV_TURN:
-      if (now >= avUntil) avState = AV_FWD;
+      if (sonarOnServo()) { if (now >= avUntil) avState = AV_FWD; }
+      else {
+        // önü yeterince açılana kadar dön (en az 250 ms, en çok 2 sn)
+        bool clear = lastDist == 0 || lastDist > OBSTACLE_CM + 15;
+        if ((now - avStart > 250 && clear) || now - avStart > 2000) avState = AV_FWD;
+      }
       break;
   }
 }
@@ -411,6 +432,8 @@ void setup() {
 void loop() {
   unsigned long now = millis();
   pollLink();
+
+  if (buzzOffAt && (long)(now - buzzOffAt) >= 0) { digitalWrite(PIN_BUZZ, LOW); buzzOffAt = 0; }
 
   // Mesafe örnekleme (~20 Hz)
   if (now - lastSonarMs >= 50) {

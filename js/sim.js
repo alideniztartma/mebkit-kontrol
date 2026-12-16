@@ -79,7 +79,7 @@
     reboot() {
       this.curL = 0; this.curR = 0;
       this.phys1 = 0; this.phys2 = 0;
-      this.cfgFlags = 2; this.cfgTrim = 0;
+      this.cfgFlags = 6; this.cfgTrim = 0;
       this.mode = 0; this.modeSpeed = 150;
       this.servo = 90; // fiziksel açı
       this.lastDist = 0;
@@ -117,7 +117,7 @@
     get truth() {
       const noise = MK.Settings.get('simNoise');
       return {
-        maxSpeed: noise ? 44 : 45, deadzone: 60, wheelBase: 13.5,
+        maxSpeed: noise ? 44 : 45, deadzone: 60, wheelBase: 16.6,
         leftGain: noise ? 0.988 : 1, rightGain: 1, turnSlip: noise ? 0.97 : 1, noise,
       };
     }
@@ -144,12 +144,12 @@
     }
     sensorPose() {
       const p = this.pose;
-      return { x: p.x + 8 * Math.cos(p.th), y: p.y + 8 * Math.sin(p.th) };
+      return { x: p.x + 10.5 * Math.cos(p.th), y: p.y + 10.5 * Math.sin(p.th) };
     }
     measure() {
       const T = this.truth;
       const sp = this.sensorPose();
-      const base = this.pose.th + rad(this.servo - 90);
+      const base = this.pose.th + (this.cfgFlags & 32 ? rad(this.servo - 90) : 0); // bit5 yoksa sensör sabit
       let best = Infinity;
       for (let o = -7.5; o <= 7.5; o += 2.5) {
         const a = base + rad(o);
@@ -183,7 +183,7 @@
     }
     /* Çarpışmada robotu engelin dışına it (duvar boyunca kayar) */
     resolve(x, y) {
-      const R = 10.5;
+      const R = 11.5;
       for (let it = 0; it < 4; it++) {
         let hit = false;
         for (const [x1, y1, x2, y2] of this.world.segs) {
@@ -204,7 +204,7 @@
       return this.collides(x, y) ? null : [x, y];
     }
     collides(x, y) {
-      for (const s of this.world.segs) if (distPointSeg(x, y, s[0], s[1], s[2], s[3]) < 10.5) return true;
+      for (const s of this.world.segs) if (distPointSeg(x, y, s[0], s[1], s[2], s[3]) < 11.5) return true;
       return false;
     }
     physics(dt) {
@@ -215,7 +215,8 @@
         return Math.sign(pwm) * T.maxSpeed * clamp((a - T.deadzone) / (255 - T.deadzone), 0, 1);
       };
       // Gerçek MEBKİT gibi: sağ motor karşılıklı takıldığı için ters döner
-      let vl = sp(this.phys1) * T.leftGain, vr = sp(-this.phys2) * T.rightGain;
+      // Gerçek MEBKİT gibi: M1 sağ tekerleği, M2 (ters takılı) sol tekerleği sürer
+      let vl = sp(-this.phys2) * T.leftGain, vr = sp(this.phys1) * T.rightGain;
       if (T.noise) { vl *= 1 + gauss() * 0.02; vr *= 1 + gauss() * 0.02; }
       const v = (vl + vr) / 2;
       const w = ((vr - vl) / T.wheelBase) * T.turnSlip;
@@ -330,17 +331,29 @@
       } else if (this.avState === 1) {
         if (n >= this.avUntil) {
           this.setMotors(0, 0);
-          this._blocking(async () => {
-            const dl = await this.lookAt(160);
-            const dr = await this.lookAt(20);
-            await this.servoWrite(this.physAngle(90));
-            const dir = dl >= dr ? 1 : -1;
+          if (this.cfgFlags & 32) {
+            this._blocking(async () => {
+              const dl = await this.lookAt(160);
+              const dr = await this.lookAt(20);
+              await this.servoWrite(this.physAngle(90));
+              const dir = dl >= dr ? 1 : -1;
+              this.setMotors(-dir * s, dir * s);
+              this.avStart = this.now();
+              this.avUntil = this.now() + 350 + Math.random() * 250;
+              this.avState = 2;
+            });
+          } else {
+            const dir = Math.random() < 0.5 ? 1 : -1;
             this.setMotors(-dir * s, dir * s);
-            this.avUntil = this.now() + 350 + Math.random() * 250;
+            this.avStart = n;
             this.avState = 2;
-          });
+          }
         }
-      } else if (n >= this.avUntil) this.avState = 0;
+      } else if (this.cfgFlags & 32) { if (n >= this.avUntil) this.avState = 0; }
+      else {
+        const clear = this.lastDist === 0 || this.lastDist > 40;
+        if ((n - this.avStart > 250 && clear) || n - this.avStart > 2000) this.avState = 0;
+      }
     }
     runFollow() {
       const d = this.lastDist;
@@ -363,7 +376,7 @@
         case 'V': this._blocking(() => this.servoWrite(this.physAngle(a[0] || 0))); break;
         case 'U': this.send(`U,${this.measure()}`); break;
         case 'C': this._blocking(() => this.doScan(n > 0 ? a[0] : 0, n > 1 ? a[1] : 180, n > 2 ? a[2] : 15)); break;
-        case 'B': this.beep = { f: a[0] || 1000, until: this.now() + (a[1] || 150) }; MK.Sim.onBeep && MK.Sim.onBeep(a[0] || 1000, a[1] || 150); break;
+        case 'B': { const f = a[0] > 0 ? a[0] : 2800; this.beep = { f, until: this.now() + (a[1] || 150) }; MK.Sim.onBeep && MK.Sim.onBeep(f, a[1] || 150); break; }
         case 'A': this.setMode(a[0] || 0, n > 1 ? a[1] : this.modeSpeed); break;
         case 'T': this.teleMs = a[0] || 0; break;
         case 'W': this.watchdogMs = Math.max(200, a[0] || 700); break;

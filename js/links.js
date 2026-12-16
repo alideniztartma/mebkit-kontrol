@@ -64,20 +64,54 @@
   }
 
   /* ---------- HM-10 / BLE (Web Bluetooth) ---------- */
-  const SVC = 0xffe0, CHR = 0xffe1;
+  const SVC = 0xffe0;
+  /* ---- Bilinen BLE seri (UART) modülleri ----
+     HM-10 ve klonları (AT-09, CC41, MLT-BT05, JDY-08, HC-08) FFE0/FFE1 kullanır; bazı klonlar
+     farklı servis veya ayrı yazma karakteristiği kullanır. Bağlanınca servisler taranır ve uygun
+     "bildirim" (robottan gelen) ve "yazma" (robota giden) karakteristikleri otomatik seçilir. */
+  const U16 = (x) => `0000${x}-0000-1000-8000-00805f9b34fb`;
+  const UART_SERVICES = [
+    U16('ffe0'), U16('fff0'), U16('ffb0'), U16('dfb0'), U16('ffd0'), U16('fee7'),
+    '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART
+    '49535343-fe7d-4ae5-8fa9-9fafd205e455', // Microchip / ISSC
+    '0000ffe5-0000-1000-8000-00805f9b34fb',
+  ];
+  const SKIP_SERVICES = ['1800', '1801', '180a', '180f', '1803', '1802', '1804'].map(U16);
+  /* services: [{uuid, characteristics:[{uuid, properties:{notify, indicate, write, writeWithoutResponse}}]}] */
+  function pickUart(services) {
+    const norm = (u) => String(u).toLowerCase();
+    const list = services
+      .filter((sv) => !SKIP_SERVICES.includes(norm(sv.uuid)))
+      .sort((a, b) => {
+        const ia = UART_SERVICES.indexOf(norm(a.uuid)), ib = UART_SERVICES.indexOf(norm(b.uuid));
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+    for (const sv of list) {
+      const cs = sv.characteristics || [];
+      const nt = cs.find((c) => c.properties.notify) || cs.find((c) => c.properties.indicate);
+      const wrBoth = nt && (nt.properties.write || nt.properties.writeWithoutResponse) ? nt : null;
+      const wr = wrBoth || cs.find((c) => c.properties.writeWithoutResponse) || cs.find((c) => c.properties.write);
+      if (nt && wr) {
+        return { svc: norm(sv.uuid), notify: norm(nt.uuid), write: norm(wr.uuid), noResp: !!wr.properties.writeWithoutResponse, notifyChr: nt, writeChr: wr };
+      }
+    }
+    return null;
+  }
+  const shortU = (u) => (/^0000(....)-0000-1000-8000-00805f9b34fb$/.test(u) ? u.slice(4, 8).toUpperCase() : u.slice(0, 8));
+  const UART_HELP = 'Bu cihazda seri haberleşme (UART) servisi bulunamadı. Listeden robotun Bluetooth modülünü (HM-10, BT05, AT-09, MLT-BT05…) seçtiğinden emin ol.';
   class BleLink extends Link {
     constructor(opts = {}) { super(); this.kind = 'ble'; this.label = 'Bluetooth (BLE)'; this.opts = opts; this.dec = new TextDecoder(); }
     static supported() { return !!(navigator.bluetooth && navigator.bluetooth.requestDevice); }
     async connect() {
       const req = this.opts.allDevices
-        ? { acceptAllDevices: true, optionalServices: [SVC] }
+        ? { acceptAllDevices: true, optionalServices: UART_SERVICES }
         : {
             filters: [
               { services: [SVC] },
               { namePrefix: 'HM' }, { namePrefix: 'MLT' }, { namePrefix: 'BT' }, { namePrefix: 'MEB' },
               { namePrefix: 'JDY' }, { namePrefix: 'AT-09' }, { namePrefix: 'CC41' }, { namePrefix: 'DSD' },
             ],
-            optionalServices: [SVC],
+            optionalServices: UART_SERVICES,
           };
       this.device = await navigator.bluetooth.requestDevice(req);
       this.name = this.device.name || 'BLE cihazı';
@@ -86,12 +120,22 @@
     }
     async _open() {
       const server = await this.device.gatt.connect();
-      let svc;
-      try { svc = await server.getPrimaryService(SVC); }
-      catch (e) { throw new Error('Cihazda HM-10 servisi (FFE0) bulunamadı. Doğru modülü seçtiğinizden emin olun.'); }
-      this.chr = await svc.getCharacteristic(CHR);
-      this.chr.addEventListener('characteristicvaluechanged', (e) => this._onText(this.dec.decode(e.target.value, { stream: true })));
-      await this.chr.startNotifications();
+      let svcs = [];
+      try { svcs = await server.getPrimaryServices(); } catch (e) { /* hiç servis yok */ }
+      const desc = [];
+      for (const sv of svcs) {
+        let cs = [];
+        try { cs = await sv.getCharacteristics(); } catch (e) { /* yok say */ }
+        desc.push({ uuid: sv.uuid, characteristics: cs.map((c) => ({ uuid: c.uuid, properties: c.properties, ref: c })) });
+      }
+      const u = pickUart(desc);
+      if (!u) throw new Error(UART_HELP);
+      this.uart = u;
+      this.uartInfo = `${shortU(u.svc)} · ${shortU(u.notify)}${u.write !== u.notify ? ' / ' + shortU(u.write) : ''}`;
+      this.chr = u.writeChr.ref;
+      this.nchr = u.notifyChr.ref;
+      this.nchr.addEventListener('characteristicvaluechanged', (e) => this._onText(this.dec.decode(e.target.value, { stream: true })));
+      await this.nchr.startNotifications();
       this.connected = true;
       this._closeEmitted = false;
       this.emit('open');
@@ -141,14 +185,20 @@
       let ok = true;
       try { ok = await this.ble.isEnabled(); } catch (e) { /* bazı cihazlarda desteklenmez */ }
       if (!ok) throw new Error('Telefonun Bluetooth\'u kapalı. Açıp tekrar deneyin.');
-      const dev = await this.ble.requestDevice({ optionalServices: [SVC128] });
+      const dev = await this.ble.requestDevice({ optionalServices: UART_SERVICES });
       this.deviceId = dev.deviceId;
       this.name = dev.name || 'BLE cihazı';
       await this._open();
     }
     async _open() {
       await this.ble.connect(this.deviceId, () => this._onGattDisconnect());
-      await this.ble.startNotifications(this.deviceId, SVC128, CHR128, (dv) => {
+      let svcs = [];
+      try { svcs = await this.ble.getServices(this.deviceId); } catch (e) { /* yok say */ }
+      const u = pickUart(svcs) || (svcs.length ? null : { svc: SVC128, notify: CHR128, write: CHR128, noResp: true });
+      if (!u) { try { await this.ble.disconnect(this.deviceId); } catch (e) { /* */ } throw new Error(UART_HELP); }
+      this.uart = u;
+      this.uartInfo = `${shortU(u.svc)} · ${shortU(u.notify)}${u.write !== u.notify ? ' / ' + shortU(u.write) : ''}`;
+      await this.ble.startNotifications(this.deviceId, u.svc, u.notify, (dv) => {
         this._onText(this.dec.decode(dv, { stream: true }));
       });
       this.connected = true;
@@ -159,7 +209,10 @@
       const data = enc.encode(s);
       for (let i = 0; i < data.length; i += 20) {
         const chunk = new DataView(data.slice(i, i + 20).buffer);
-        await this.ble.writeWithoutResponse(this.deviceId, SVC128, CHR128, chunk);
+        const u = this.uart;
+        if (u.noResp) await this.ble.writeWithoutResponse(this.deviceId, u.svc, u.write, chunk);
+        else await this.ble.write(this.deviceId, u.svc, u.write, chunk);
+        await MK.sleep(8); // ucuz HM-10 klonları peş peşe paketlerde bayt kaybedebiliyor
       }
     }
     _onGattDisconnect() {

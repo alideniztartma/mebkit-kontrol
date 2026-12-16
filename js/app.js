@@ -130,11 +130,22 @@
       this.tele.recv = performance.now();
       this.link.send('I');
       this.sendConfig();
+      clearTimeout(this._rxCheck);
+      if (!this.isSim) {
+        const l = this.link;
+        this._rxCheck = setTimeout(() => {
+          if (this.link !== l || !this.connected || l.stats.rx > 0) return;
+          this.log(`Robottan hiç veri gelmedi (giden ${l.stats.tx} komut, gelen 0). Modül: ${l.uartInfo || '?'}`, 'err');
+          toast('Komutlar gidiyor ama robottan hiç veri gelmiyor. Robot yazılımı yüklü mü? HM-10’un TXD/RXD kabloları doğru mu? Ayrıntı: Diğer → Konsol.', 'err', 10000);
+          this.openSheet('connect');
+        }, 4500);
+      }
       this.link.send(`T ${S.get('telemetryMs')}`);
       this.link.send(`W ${S.get('watchdogMs')}`);
       this.mode = 0;
       $('#btnDisconnect').classList.remove('hidden');
       $('#mapEmpty').classList.add('hidden');
+      $('#app').classList.remove('offline');
       $$('#btnBle,#btnSerial,#btnSim').forEach((b) => b.classList.toggle('on', b.dataset.kind === this.link.kind));
       if (this.sheet === 'connect') this.openSheet(null);
     }
@@ -148,13 +159,14 @@
       this.log('Bağlantı kapandı.', 'sys');
       $('#btnDisconnect').classList.add('hidden');
       $('#mapEmpty').classList.remove('hidden');
+      $('#app').classList.add('offline');
       $$('#btnBle,#btnSerial,#btnSim').forEach((b) => b.classList.remove('on'));
       this.isSim = false;
     }
     sendConfig() {
       if (!this.connected) return;
       const flags = (S.get('invertM1') ? 1 : 0) | (S.get('invertM2') ? 2 : 0) | (S.get('swapMotors') ? 4 : 0) |
-        (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0);
+        (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0);
       this.link.send(`K ${flags} ${Math.round(S.get('trim'))}`, 'K');
     }
     send(line, key) { if (this.connected) return this.link.send(line, key); return false; }
@@ -174,8 +186,10 @@
           const n = p.slice(1).map(Number);
           const dtMs = n.length >= 8 && n[7] > 0 ? n[7] : now - (this.tele.recv || now);
           this.tele = { dist: n[0] || 0, bits: n[1] || 0, l: n[2] || 0, r: n[3] || 0, servo: isNaN(n[4]) ? 90 : n[4], mode: n[5] || 0, btn: n[6] || 0, recv: now };
+          const th0 = this.pose.th;
           this._integrate(this.tele.l, this.tele.r, Math.min(dtMs, 600) / 1000, this.pose, true);
-          this._mapSensor();
+          if (this.scanning && this.scanning.rotate) this._spinScanTele(th0);
+          else this._mapSensor();
           if (this.tele.mode !== this.mode && !this._modePending) { this.mode = this.tele.mode; this._renderMode(); }
           this.teleCount++;
           // sonar hiç yankı vermiyorsa kullanıcıyı bir kez uyar
@@ -188,7 +202,8 @@
               this.log('Sonar yankı almıyor (mesafe sürekli 0).', 'err');
             }
           }
-          this.radar.live = { a: this.tele.servo, d: this.tele.dist };
+          this.radar.live = { rel: rad(this._beamServo() - 90), d: this.tele.dist };
+          if (!this.scanning) this.radar.addPoint(this.pose.th + rad(this._beamServo() - 90), this.tele.dist, true);
           if (!this.scanning) $('#servoVal').textContent = this.tele.servo + '°';
           if ($('#showTele').checked) this.log(line, 'rx');
           return;
@@ -199,9 +214,10 @@
             this.log('Tarama tamamlandı.', 'sys');
           } else {
             const a = Number(p[1]), d = Number(p[2]);
-            this.radar.addPoint(a, d);
-            this.radar.live = { a, d };
-            this._mapRay(a, d, true);
+            const sa = S.get('sonarOnServo') ? a : 90;
+            this.radar.addPoint(this.pose.th + rad(sa - 90), d);
+            this.radar.live = { rel: rad(sa - 90), d };
+            this._mapRay(sa, d, true);
           }
           break;
         }
@@ -262,6 +278,8 @@
       this.displayPose = p;
     }
     beamAngle(th, servo) { return th + rad(servo - 90); }
+    /* Sensör servo üzerinde değilse her zaman ileri bakar */
+    _beamServo() { return S.get('sonarOnServo') ? this.tele.servo : 90; }
 
     /* ======================= HARİTALAMA ======================= */
     _sensorOrigin(pose) {
@@ -271,7 +289,7 @@
     _mapSensor() {
       if (this.scanning) return;
       if (Math.abs(this.lastW) > 1.6) return; // hızlı dönerken ölçümler güvenilmez
-      this._mapRay(this.tele.servo, this.tele.dist, false);
+      this._mapRay(this._beamServo(), this.tele.dist, false);
     }
     _mapRay(servo, dist, strong) {
       const st = S.values;
@@ -304,8 +322,43 @@
       const timer = setTimeout(() => { if (this.scanning) { this.scanning = null; resolve(false); this.log('Tarama zaman aşımı.', 'err'); } }, 12000);
       this.scanning = { promise, resolve, timer };
       this.pings.clear();
-      this.send('C 0 180 15');
+      if (S.get('sonarOnServo')) { this.send('C 0 180 15'); return promise; }
+      // Sensör sabit: robot yavaşça bir tur döner, ölçümler haritaya işlenir
+      clearTimeout(timer);
+      const pwm = this._spinPwm(0.9);
+      const w = (2 * MK.wheelSpeed(pwm, S.values) / S.get('wheelBase')) * S.get('turnFactor');
+      const est = w > 0 ? (2 * Math.PI / w) * 1000 : 8000;
+      Object.assign(this.scanning, {
+        rotate: true, pwm, turned: 0, t0: performance.now(),
+        timer: setTimeout(() => this._endSpinScan(false), clamp(est * 1.8, 5000, 25000)),
+      });
       return promise;
+    }
+    /* istenen açısal hıza (rad/sn) yakın dönüş için PWM */
+    _spinPwm(wTarget) {
+      const st = S.values;
+      const v = (wTarget * st.wheelBase) / (2 * st.turnFactor);
+      let pwm = Math.min(255, st.deadzone + 30);
+      for (let x = st.deadzone + 30; x <= 255; x += 5) { pwm = x; if (MK.wheelSpeed(x, st) >= v) break; }
+      return pwm;
+    }
+    _spinScanTele(th0) {
+      const sc = this.scanning;
+      sc.turned += Math.abs(normAngle(this.pose.th - th0));
+      this._mapRay(90, this.tele.dist, true);
+      this.radar.addPoint(this.pose.th, this.tele.dist);
+      if (sc.turned >= 2 * Math.PI + 0.15) this._endSpinScan(true);
+    }
+    _endSpinScan(ok) {
+      const sc = this.scanning;
+      if (!sc || !sc.rotate) return;
+      this.scanning = null;
+      clearTimeout(sc.timer);
+      this.out = { l: 0, r: 0 };
+      this.send('S');
+      this.lastSent = { l: 0, r: 0, t: performance.now() };
+      this.log(ok ? 'Tarama tamamlandı (robot bir tur döndü).' : 'Tarama süresi doldu.', ok ? 'sys' : 'err');
+      sc.resolve(ok);
     }
 
     /* ======================= SÜRÜŞ ======================= */
@@ -341,7 +394,7 @@
       this.brakeActive = false;
       if (!st.autoBrake) return t;
       const d = this.tele.dist;
-      if (d > 0 && d < st.brakeDist && Math.abs(this.tele.servo - 90) < 25 && t.l + t.r > 0) {
+      if (d > 0 && d < st.brakeDist && Math.abs(this._beamServo() - 90) < 25 && t.l + t.r > 0) {
         const avg = (t.l + t.r) / 2;
         this.brakeActive = true;
         return { l: t.l - avg, r: t.r - avg };
@@ -371,8 +424,34 @@
       b.animate([{ boxShadow: '0 0 0 0 rgba(255,77,109,.8)' }, { boxShadow: '0 0 0 18px rgba(255,77,109,0)' }], { duration: 500 });
     }
     horn() {
-      this.send('B 2200 220');
-      if (!this.isSim) this._beepAudio(2200, 120, 0.04);
+      const st = S.values;
+      // İki vuruşlu korna: pasif buzzer rezonans frekansına yakın çalınınca en yüksek sesi verir
+      const f1 = st.activeBuzzer ? 0 : Math.round(st.hornFreq);
+      const f2 = st.activeBuzzer ? 0 : Math.round(st.hornFreq * 0.84);
+      this.send(`B ${f1} 170`);
+      setTimeout(() => this.send(`B ${f2} 300`), 230);
+      if (st.hornPhone && !this.isSim) this._hornAudio();
+    }
+    _hornAudio() {
+      try {
+        this._ac = this._ac || new (window.AudioContext || window.webkitAudioContext)();
+        const ac = this._ac, t = ac.currentTime;
+        const out = ac.createGain();
+        const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
+        out.connect(lp); lp.connect(ac.destination);
+        out.gain.value = 0;
+        // dıt — dııt (araba kornası gibi iki ton birlikte)
+        for (const [a, b] of [[0, 0.17], [0.23, 0.53]]) {
+          out.gain.setValueAtTime(0, t + a);
+          out.gain.linearRampToValueAtTime(0.35, t + a + 0.015);
+          out.gain.setValueAtTime(0.35, t + b - 0.02);
+          out.gain.linearRampToValueAtTime(0, t + b);
+        }
+        for (const f of [392, 494]) {
+          const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+          o.connect(out); o.start(t); o.stop(t + 0.6);
+        }
+      } catch (e) { /* ses yok */ }
     }
     setMode(m) {
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
@@ -409,7 +488,7 @@
         phase: 'turn', replans: 0, lastCheck: performance.now(), started: performance.now(),
         onArrive: opts.onArrive, onFail: opts.onFail, wpIndex: opts.wpIndex,
       };
-      if (Math.abs(this.tele.servo - 90) > 4) this.setServo(90);
+      if (S.get('sonarOnServo') && Math.abs(this.tele.servo - 90) > 4) this.setServo(90);
       return true;
     }
     _replan(reason) {
@@ -472,7 +551,7 @@
       n.phase = 'drive';
       // önde engel?
       const dist = this.tele.dist;
-      if (dist > 0 && dist < st.brakeDist + 4 && Math.abs(this.tele.servo - 90) < 20 && d > dist) {
+      if (dist > 0 && dist < st.brakeDist + 4 && Math.abs(this._beamServo() - 90) < 20 && d > dist) {
         this._replan('önde engel');
         return { l: 0, r: 0 };
       }
@@ -552,6 +631,7 @@
       this._renderExplore();
     }
     _stopAutomation(msg) {
+      if (this.scanning && this.scanning.rotate) this._endSpinScan(false);
       const had = this.nav || this.exploring || this.route || this.playing || this.override;
       if (this.nav) { const n = this.nav; this.nav = null; n.onFail && n.onFail(); }
       if (this.exploring) { this.exploring = false; this.frontiers = []; this._renderExplore(); }
@@ -621,6 +701,17 @@
         if (this.mode !== 0) this.setMode(0);
         this.override = { l, r, until: performance.now() + ms };
       };
+      if (action === 'm1' || action === 'm2') {
+        if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
+        // ham motor testi: yön/yer değiştirme ayarlarını geçici olarak kapat
+        const keep = (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0);
+        this.send(`K ${keep} 0`, 'K');
+        run(action === 'm1' ? 170 : 0, action === 'm1' ? 0 : 170, 900);
+        clearTimeout(this._mtRestore);
+        this._mtRestore = setTimeout(() => this.sendConfig(), 1100);
+        $$(`[data-mt="${action}"]`).forEach((x) => x.classList.remove('hidden'));
+        return;
+      }
       switch (action) {
         case 'straight': run(200, 200, 2000); break;
         case 'speedRun': run(200, 200, 1500); break;
@@ -667,6 +758,18 @@
         }
       }
     }
+    _motorTestResult() {
+      const a = this._mt.m1, b = this._mt.m2, res = $('#calMotorRes');
+      if (!a || !b) { res.textContent = !a ? 'Şimdi Motor 1’i dene.' : 'Şimdi Motor 2’yi dene.'; return; }
+      if (a.side === b.side) { res.textContent = 'İki motor aynı tarafta görünüyor — testi tekrarla.'; return; }
+      const swap = a.side === 'R';
+      S.set('swapMotors', swap);
+      S.set('invertM1', a.dir < 0);
+      S.set('invertM2', b.dir < 0);
+      this._renderSettings();
+      res.textContent = `Ayarlandı: yer değiştir ${swap ? 'açık' : 'kapalı'}, Motor 1 ${a.dir < 0 ? 'ters' : 'düz'}, Motor 2 ${b.dir < 0 ? 'ters' : 'düz'}. W ile dene!`;
+      toast('Motor ayarları kaydedildi.', 'ok');
+    }
     _overrideStep() {
       const o = this.override;
       const now = performance.now();
@@ -690,7 +793,10 @@
         let target = null;
         let smooth = false;
         if (this.override) target = this._overrideStep();
-        else if (this.scanning) target = null;
+        else if (this.scanning) {
+          if (this.scanning.rotate && this._hasDriveInput()) { this._endSpinScan(false); target = { l: 0, r: 0 }; }
+          else target = this.scanning.rotate ? { l: -this.scanning.pwm, r: this.scanning.pwm } : null;
+        }
         else if (this._hasDriveInput() && (this.nav || this.playing || this.exploring || this.route)) {
           this._stopAutomation('Manuel müdahale: otomatik görev iptal edildi.');
         }
@@ -719,6 +825,8 @@
         }
       }
       this.map.draw();
+      this.radar.heading = this.displayPose.th;
+      this.radar.wheels = { l: this.connected ? this.tele.l : 0, r: this.connected ? this.tele.r : 0 };
       this.radar.draw();
       requestAnimationFrame((t) => this._frame(t));
     }
@@ -763,6 +871,8 @@
       $('#btnHorn').onclick = () => this.horn();
       $('#btnScan').onclick = () => this.scan();
       $('#btnCenterServo').onclick = () => this.setServo(90);
+      $('#btnRadarClear').onclick = () => this.radar.clear();
+      if ($('#heroBot')) MK.heroBot($('#heroBot'));
       const sp = $('#speed');
       sp.value = S.get('driveSpeed');
       $('#speedVal').textContent = sp.value;
@@ -778,7 +888,8 @@
       S.on('change', (k) => {
         $$('[data-setting]').forEach((el) => { if (el.dataset.setting === k || k === '*') this._syncSettingEl(el); });
         if (k === 'driveSpeed' || k === '*') { $('#speed').value = S.get('driveSpeed'); $('#speedVal').textContent = S.get('driveSpeed'); }
-        if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'trim', '*'].includes(k)) this.sendConfig();
+        if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'sonarOnServo', 'trim', '*'].includes(k)) this.sendConfig();
+        if (k === 'sonarOnServo' || k === '*') this._renderSensorMode();
         if ((k === 'telemetryMs' || k === '*') && this.connected) this.send(`T ${S.get('telemetryMs')}`);
         if ((k === 'watchdogMs' || k === '*') && this.connected) this.send(`W ${S.get('watchdogMs')}`);
         if (k === 'modeSpeed' && this.connected && this.mode) this.send(`A ${this.mode} ${S.get('modeSpeed')}`, 'A');
@@ -806,6 +917,13 @@
       }));
       $('#btnResetSettings').onclick = () => { if (confirm('Tüm ayarlar varsayılana dönsün mü?')) { S.reset(); this._renderSettings(); toast('Ayarlar sıfırlandı.', 'ok'); } };
       $$('[data-calib]').forEach((b) => (b.onclick = () => this.calib(b.dataset.calib)));
+      this._mt = {};
+      $$('[data-mt] button').forEach((b) => (b.onclick = () => {
+        const m = b.parentElement.dataset.mt;
+        this._mt[m] = { side: b.dataset.side, dir: +b.dataset.dir };
+        $$('button', b.parentElement).forEach((x) => x.classList.toggle('on', x === b));
+        this._motorTestResult();
+      }));
 
       // makrolar
       $('#btnRec').onclick = () => this.toggleRecord();
@@ -840,6 +958,13 @@
 
       window.addEventListener('beforeunload', () => { if (this.connected) this.send('S'); this._autosave(true); });
       this._renderMode();
+      this._renderSensorMode();
+    }
+    _renderSensorMode() {
+      const onServo = S.get('sonarOnServo');
+      $$('.servo-only').forEach((e) => e.classList.toggle('hidden', !onServo));
+      const sb = $('#btnScan span');
+      if (sb) sb.textContent = onServo ? 'Çevreyi tara' : 'Tara (360°)';
     }
     openSheet(name) {
       this.sheet = name || null;
@@ -939,6 +1064,7 @@
           row.className = 'set-row';
           const v = S.get(s.key);
           let ctl;
+          if (s.type === 'note') { row.innerHTML = `<p class="hint">${s.label}</p>`; div.appendChild(row); continue; }
           if (s.type === 'bool') ctl = `<label class="sw"><input type="checkbox" data-skey="${s.key}" ${v ? 'checked' : ''}><span></span></label>`;
           else if (s.type === 'range') ctl = `<input type="range" data-skey="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${v}"><span class="val" data-sval="${s.key}">${v}</span>`;
           else ctl = `<input type="number" data-skey="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="${v}">`;
@@ -1010,6 +1136,13 @@
       $('#stV').textContent = connected ? Math.abs(v).toFixed(0) : '0';
       $('#stOdo').textContent = (this.odometer / 100).toFixed(2);
       $('#stCells').textContent = this.grid.cells.size;
+      // bağlantı teşhisi
+      const dg = $('#connDiag');
+      if (dg) {
+        const l = this.link;
+        dg.classList.toggle('hidden', !l || !connected);
+        if (l && connected) dg.innerHTML = `<span>Giden <b>${l.stats.tx}</b></span><span>Gelen <b class="${l.stats.rx ? '' : 'bad'}">${l.stats.rx}</b></span>${l.uartInfo ? `<span>Kanal <b>${l.uartInfo}</b></span>` : ''}`;
+      }
       // üst metrikler
       $('#mRtt').textContent = connected && this.rtt != null ? `${Math.round(this.rtt)} ms` : '–';
       $('#mRate').textContent = !connected ? '–' : this.scanning ? 'tarama' : `${this.teleRate} Hz`;
@@ -1030,7 +1163,7 @@
           for (let i = n.idx; i < n.path.length - 1; i++) rem += Math.hypot(n.path[i + 1].x - n.path[i].x, n.path[i + 1].y - n.path[i].y);
           title = this.exploring ? `Otomatik keşif — ${this.exploreState || ''}` : n.title;
           sub = `${(rem / 100).toFixed(2)} m kaldı · ${n.phase === 'turn' ? 'dönüyor' : 'ilerliyor'}${n.replans ? ` · ${n.replans} kez yeniden planlandı` : ''}`;
-        } else if (this.scanning) { title = this.exploring ? 'Otomatik keşif — çevre taranıyor' : 'Çevre taranıyor'; sub = 'Sensör 0°→180° dönüyor…'; }
+        } else if (this.scanning) { title = this.exploring ? 'Otomatik keşif — çevre taranıyor' : 'Çevre taranıyor'; sub = this.scanning.rotate ? `Robot kendi etrafında dönüyor · ${Math.round(deg(this.scanning.turned))}° / 360°` : 'Sensör 0°→180° dönüyor…'; }
         else if (this.exploring) { title = 'Otomatik keşif'; sub = this.exploreState || ''; }
         else if (this.playing) { title = `Makro oynatılıyor: ${this.playing.m.name}`; sub = `${((performance.now() - this.playing.t0) / 1000).toFixed(1)} / ${(this.playing.m.dur / 1000).toFixed(1)} sn`; }
         $('#navTitle').textContent = title;
