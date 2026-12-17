@@ -52,7 +52,6 @@
       this.map = new MK.MapView($('#map'), this);
       this.radar = new MK.Radar($('#radar'));
       this._bindMap();
-      this._restoreMap();
       this._bindKeyboard();
       this._renderMacros();
       this._renderSettings();
@@ -143,6 +142,18 @@
           toast('Komutlar gidiyor ama robottan hiç veri gelmiyor. Robot yazılımı yüklü mü? HM-10’un TXD/RXD kabloları doğru mu? Ayrıntı: Diğer → Konsol.', 'err', 10000);
           this.openSheet('connect');
         }, 4500);
+      }
+      // Eski robot yazılımı (1.5 ve öncesi) çerçeveli komutları anlamaz: cevap gelmezse düz gönder
+      clearTimeout(this._fwCheck);
+      if (!this.isSim) {
+        const l = this.link;
+        this._fwCheck = setTimeout(() => {
+          if (this.link !== l || !this.connected || this.fwVersion || !l.framed) return;
+          l.framed = false;
+          this.log('Robot yazılımı eski (1.6 öncesi): komutlar çerçevesiz gönderiliyor. Parazite dayanıklı sürüm için robot yazılımını güncelle.', 'err');
+          toast('Robot yazılımı eski. firmware/mebkit_robot.ino dosyasını robota yükle (1.6).', 'warn', 9000);
+          l.send('I'); this.sendConfig(); l.send(`T ${S.get('telemetryMs')}`); l.send(`W ${S.get('watchdogMs')}`);
+        }, 3000);
       }
       this.link.send(`T ${S.get('telemetryMs')}`);
       this.link.send(`W ${S.get('watchdogMs')}`);
@@ -254,10 +265,15 @@
             this._renderUsInfo();
             break;
           }
+          if (p[1] === 'DROP') {
+            this.log(`Bluetooth hattında parazit: son 3 sn'de ${p[2]} bozuk satır yok sayıldı.`, 'err');
+            if (!this._dropWarned && +p[2] >= 5) { this._dropWarned = true; toast('Bluetooth hattında parazit var; bozuk komutlar yok sayılıyor. Robot yine çalışır ama HM-10 kablolarını/pilleri kontrol etmek iyi olur.', 'warn', 8000); }
+            break;
+          }
           if (p[1] === 'USDIAG') { this._usDiag(p.slice(2).map(Number)); break; }
           this.fwVersion = p.slice(1).join(' ');
           this.log(`Robot yazılımı: ${this.fwVersion}`, 'sys');
-          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.4) toast('Robottaki yazılım eski. Mesafe sensörü düzeltmesi ve duygu sesleri için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.4).', 'warn', 10000);
+          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.6) toast('Robottaki yazılım eski. firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.6).', 'warn', 10000);
           break;
         case 'E':
           if (p[1] === 'BTN') {
