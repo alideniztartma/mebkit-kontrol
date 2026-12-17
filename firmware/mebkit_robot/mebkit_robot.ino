@@ -1,6 +1,6 @@
 /*
   ==========================================================================
-   MEBKİT Mobil Robot Platformu - Kontrol Merkezi Robot Yazılımı  v1.6
+   MEBKİT Mobil Robot Platformu - Kontrol Merkezi Robot Yazılımı  v1.7
   ==========================================================================
    Bu yazılım Arduino Uno + MEBKİT motor sürücü kartı için yazılmıştır ve
    bilgisayardaki "MEBKİT Kontrol Merkezi" uygulaması ile HM-10 Bluetooth
@@ -39,11 +39,11 @@
      W <ms>             Güvenlik (watchdog) süresi
      K <bayrak> <trim>  Ayar: bit0 Motor1 ters, bit1 Motor2 ters, bit2 sol/sağ değiş,
                         bit3 servo ters, bit4 çizgi sensörü ters,
-                        bit5 mesafe sensörü servo üzerinde ; trim -40..40 (%)
+                        bit5 mesafe sensörü servo üzerinde, bit6 mesafe sensörü kapalı ; trim -40..40 (%)
      Y <no>             Duygu sesi: 0 mutlu 1 üzgün 2 şaşkın 3 meraklı 4 uykulu 5 sevgi
                         6 huysuz 7 merhaba 8 hayır 9 tamam 10 korku 11 gülme 12 heyecan 13 iç çekme
      P <n>              Ping -> "P,<n>"
-     I                  Bilgi -> "I,MEBKIT,1.6" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
+     I                  Bilgi -> "I,MEBKIT,1.7" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
      D                  Ultrasonik sensör pinlerini yeniden ara
      Q                  Ultrasonik teşhis -> "I,USDIAG,<D7>,<D8>,<t8e7 µs>,<t7e8 µs>"
    Telemetri:
@@ -549,7 +549,7 @@ void handleCommand(char* s) {
     case 'W': watchdogMs = (unsigned int)max(200L, a[0]); break;
     case 'K': cfgFlags = (uint8_t)a[0]; cfgTrim = constrain((int)a[1], -40, 40); applyMotors(); break;
     case 'P': LINK.print(F("P,")); LINK.println(a[0]); break;
-    case 'I': LINK.println(F("I,MEBKIT,1.6")); printUs();
+    case 'I': LINK.println(F("I,MEBKIT,1.7")); printUs();
               break;
     case 'D': setMotors(0, 0); sonarDetect(); break;
     case 'Q': setMotors(0, 0); sonarDiag(); break;
@@ -629,7 +629,7 @@ void setup() {
   LINK.begin(BT_BAUD);
   randomSeed(analogRead(A3));
   servoAngle = 90;                 // MEBKİT'te servo yok; ayarlarda açılırsa kullanılır
-  LINK.println(F("I,MEBKIT,1.6"));
+  LINK.println(F("I,MEBKIT,1.7"));
   sonarDetect();                   // ultrasonik sensörün pinlerini bul
   if (sonarOk) playSound(7);        // merhaba!
   else { beep(1800, 80); delay(120); beep(900, 300); }   // sensör yoksa kalın uzun bip
@@ -646,7 +646,8 @@ void loop() {
   soundLoop();
 
   // Çizgi izlerken ölçüm yapılmaz (ölçüm 15-45 ms sürer, çizgiyi kaçırtır)
-  if (mode != MODE_LINE && now - lastSonarMs >= 60) {     // HC-SR04 için önerilen en kısa ölçüm aralığı
+  if (cfgFlags & 64) lastDist = 0;   // sensör kapalı (uygulama ayarı)
+  else if (mode != MODE_LINE && now - lastSonarMs >= 60) {     // HC-SR04 için önerilen en kısa ölçüm aralığı
     lastSonarMs = now;
     int d = readDistance();
     if (d >= 0) { lastDist = d; echoBusy = 0; sonarAutoDetect(d); }

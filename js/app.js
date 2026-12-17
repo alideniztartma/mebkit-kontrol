@@ -185,7 +185,7 @@
     sendConfig() {
       if (!this.connected) return;
       const flags = (S.get('invertM1') ? 1 : 0) | (S.get('invertM2') ? 2 : 0) | (S.get('swapMotors') ? 4 : 0) |
-        (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0);
+        (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0) | (S.get('noSonar') ? 64 : 0);
       this.link.send(`K ${flags} ${Math.round(S.get('trim'))}`, 'K');
     }
     send(line, key) { if (this.connected) return this.link.send(line, key); return false; }
@@ -273,7 +273,7 @@
           if (p[1] === 'USDIAG') { this._usDiag(p.slice(2).map(Number)); break; }
           this.fwVersion = p.slice(1).join(' ');
           this.log(`Robot yazılımı: ${this.fwVersion}`, 'sys');
-          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.6) toast('Robottaki yazılım eski. firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.6).', 'warn', 10000);
+          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.7) toast('Robottaki yazılım eski. firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.7).', 'warn', 10000);
           break;
         case 'E':
           if (p[1] === 'BTN') {
@@ -758,7 +758,7 @@
       if (action === 'm1' || action === 'm2') {
         if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
         // ham motor testi: yön/yer değiştirme ayarlarını geçici olarak kapat
-        const keep = (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0);
+        const keep = (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0) | (S.get('noSonar') ? 64 : 0);
         this.send(`K ${keep} 0`, 'K');
         run(action === 'm1' ? 170 : 0, action === 'm1' ? 0 : 170, 900);
         clearTimeout(this._mtRestore);
@@ -969,7 +969,7 @@
       S.on('change', (k) => {
         $$('[data-setting]').forEach((el) => { if (el.dataset.setting === k || k === '*') this._syncSettingEl(el); });
         if (k === 'driveSpeed' || k === '*') { $('#speed').value = S.get('driveSpeed'); $('#speedVal').textContent = S.get('driveSpeed'); }
-        if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'sonarOnServo', 'trim', '*'].includes(k)) this.sendConfig();
+        if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'sonarOnServo', 'trim', 'noSonar', '*'].includes(k)) this.sendConfig();
         if (k === 'sonarOnServo' || k === '*') this._renderSensorMode();
         if (k === 'noSonar' || k === '*') this._renderUsInfo();
         if ((k === 'telemetryMs' || k === '*') && this.connected) this.send(`T ${S.get('telemetryMs')}`);
