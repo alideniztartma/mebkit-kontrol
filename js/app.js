@@ -822,6 +822,13 @@
 
     /* ======================= ANA DÖNGÜ ======================= */
     _frame(now) {
+      // Döngü her koşulda sürsün: bir hata çıksa bile robot komutları kesilmesin
+      requestAnimationFrame((t) => this._frame(t));
+      try { this._frameBody(now); } catch (e) {
+        if (!this._frameErr) { this._frameErr = true; this.log('Uygulama hatası: ' + (e && e.message), 'err'); console.error(e); }
+      }
+    }
+    _frameBody(now) {
       const dt = Math.min(0.1, (now - this._last) / 1000);
       this._last = now;
       this._pollGamepad();
@@ -871,12 +878,11 @@
           this._sendDrive(this.out.l, this.out.r);
         }
       }
-      this.pet.tick(dt, now);
+      try { this.pet.tick(dt, now); } catch (e) { if (!this._petErr) { this._petErr = true; this.log('Karakter hatası: ' + e.message, 'err'); } }
       this.map.draw();
       this.radar.heading = this.displayPose.th;
       this.radar.wheels = { l: this.connected ? this.tele.l : 0, r: this.connected ? this.tele.r : 0 };
       this.radar.draw();
-      requestAnimationFrame((t) => this._frame(t));
     }
     _ping() {
       if (!this.connected || this.scanning) return;
