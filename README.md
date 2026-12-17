@@ -19,6 +19,8 @@ MEBKİT Mobil Robot Platformu (Arduino Uno + MEBKİT motor sürücü kartı + HM
 
 | | |
 |---|---|
+| **Karakter (Mebo)** | Canlı robot yüzü (mutlu, üzgün, kızgın, şaşkın, aşık, uykulu…), robotun buzzer'ından ve telefondan çıkan duygu sesleri, dans, mutluluk ve enerji, sevildikçe öğrenme (sevdiğin hareketleri daha sık yapar, en sevdiği yeri hatırlar), kendi kendine yaşama (dolaşır, etrafa bakar, sıkılır, yorulunca uyur) |
+| **Sesli komut** | “ileri git”, “50 santim geri gel”, “sağa dön”, “dans et”, “şarkı söyle”, “şaka yap”, “adın ne”, “benim adım …”, “çizgiyi izle”, “eve git”… Robot Türkçe konuşarak cevap verir (V tuşu ya da mikrofon düğmesi) |
 | **Sürüş** | W A S D ve ok tuşları, Shift turbo, ekrandaki joystick ve tuşlar, oyun kolu desteği, yumuşak hızlanma, hız ayarı (Z / X) |
 | **Güvenlik** | Çarpışma freni (önde engel varken ileri gitmez), Boşluk ile acil dur, bağlantı koparsa robot kendini durdurur, robot üzerindeki buton acil stop |
 | **Harita** | Robotun gittiği yol (odometri) ve ultrasonik sensör ölçümleriyle canlı doluluk haritası, yakınlaştırma / kaydırma, robotu takip |
@@ -76,6 +78,8 @@ Her komut bir satırdır (`\n` ile biter).
 | `C <a0> <a1> <adım>` | Radar taraması → `C,<açı>,<cm>` … `C,E` |
 | `A <mod> <hız>` | 0 Manuel, 1 Çizgi İzle, 2 Engelden Kaç, 3 Takip Et |
 | `B <frekans> <ms>` | Buzzer |
+| `Y <no>` | Duygu sesi: 0 mutlu, 1 üzgün, 2 şaşkın, 3 meraklı, 4 uykulu, 5 sevgi, 6 huysuz, 7 merhaba, 8 hayır, 9 tamam, 10 korku, 11 gülme, 12 heyecan, 13 iç çekme |
+| `D` / `Q` | Mesafe sensörünü yeniden ara / sensör teşhisi |
 | `K <bayrak> <trim>` | Motor/servo/sensör yön ayarları |
 | `T <ms>` / `W <ms>` | Telemetri periyodu / güvenlik süresi |
 | `P <n>` / `I` | Ping / bilgi |
@@ -93,6 +97,8 @@ js/sim.js             Robot simülatörü (sanal dünya + robot yazılımı takl
 js/grid.js            Doluluk haritası, A* yol planlama, keşif sınırları
 js/map.js             Harita çizimi ve etkileşim
 js/widgets.js         Radar ve joystick
+js/pet.js             Karakter: yüz, duygular, sesler, kendi kendine yaşama, öğrenme
+js/voice.js           Sesli komut ve robotun konuşması
 js/app.js             Sürüş, odometri, navigasyon, keşif, makro, kalibrasyon
 firmware/…/*.ino      Arduino Uno robot yazılımı
 serve.py, Baslat.bat  Yerel başlatıcılar

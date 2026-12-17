@@ -66,6 +66,10 @@ window.MK = window.MK || {};
     { group: 'Harita / Navigasyon', key: 'goalTolerance', label: 'Hedefe varış toleransı (cm)', type: 'num', min: 2, max: 30, step: 1, def: 6 },
 
     { group: 'Korna', key: 'activeBuzzer', label: 'Aktif buzzer (kendi sesi olan, 2 bacağı farklı uzunlukta). Açıkken buzzer tam güçle çalıştırılır.', type: 'bool', def: false },
+    { group: 'Karakter', key: 'petPhone', label: 'Robotun duygu sesleri telefondan da çalsın', type: 'bool', def: true },
+    { group: 'Karakter', key: 'voiceTalk', label: 'Robot telefondan konuşarak cevap versin', type: 'bool', def: true },
+    { group: 'Karakter', key: 'petReact', label: 'Kendiliğinden tepki versin (bağlanınca selam, engele yaklaşınca korku, butona basınca sevinç)', type: 'bool', def: true },
+    { group: 'Karakter', key: 'petSpeed', label: 'Kendi kendine hareket hızı (PWM)', type: 'range', min: 110, max: 230, step: 5, def: 160 },
     { group: 'Korna', key: 'hornFreq', label: 'Korna frekansı (Hz) — pasif buzzer 2700–4000 Hz arasında en yüksek sesi verir', type: 'range', min: 1000, max: 5000, step: 100, def: 3200 },
     { group: 'Korna', key: 'hornPhone', label: 'Korna telefondan da çalsın', type: 'bool', def: true },
     { group: 'Bağlantı', key: 'bleAllDevices', label: 'Bluetooth aramasında tüm cihazları göster', type: 'bool', def: false },
@@ -162,6 +166,9 @@ window.MK = window.MK || {};
     gamepad: '<path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><rect x="2" y="6" width="20" height="12" rx="6"/>',
     zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
     save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+    heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+    mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/>',
+    sparkle: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
     layers: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
   };
   const icon = (name, cls = '') =>

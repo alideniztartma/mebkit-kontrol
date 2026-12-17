@@ -52,6 +52,7 @@
         <b id="speedVal">180</b>
       </div>
       <div class="drive-btns">
+        <button class="round mic" id="btnMic" title="Sesli komut (V)"><i data-icon="mic"></i></button>
         <button class="round" id="btnHorn" title="Korna (H)"><i data-icon="horn"></i></button>
         <button class="round stop" id="btnStop" title="Dur (Boşluk)">DUR</button>
       </div>
@@ -75,6 +76,31 @@
         <button class="row-btn" id="btnSim"><i data-icon="sim"></i><span><b>Simülatör</b><small>Robot olmadan dene</small></span></button>
         <div class="diag hidden" id="connDiag"></div>
         <button class="btn danger block hidden" id="btnDisconnect">Bağlantıyı kes</button>
+      </div>
+    </section>
+
+    <section class="sheet" id="sheet-pet">
+      <div class="sheet-head"><input class="pet-name" id="petName" maxlength="14" spellcheck="false" autocomplete="off" aria-label="Robotun adı" title="Adını değiştirmek için dokun"><button class="ibtn" data-sheet-close><i data-icon="x"></i></button></div>
+      <div class="sheet-body">
+        <div class="pet-face" id="petFaceWrap" title="Dokun: sev"><canvas id="petFace"></canvas><div class="pet-bubble" id="petBubble"></div></div>
+        <div class="pet-stats">
+          <div><span>Mutluluk</span><div class="pbar"><i id="petHappy"></i></div></div>
+          <div><span>Enerji</span><div class="pbar"><i id="petEnergy" class="en"></i></div></div>
+        </div>
+        <div class="grid2">
+          <button class="btn primary" id="btnPet"><i data-icon="heart"></i>Sev</button>
+          <button class="btn mic" id="btnMic2"><i data-icon="mic"></i>Konuş</button>
+        </div>
+        <button class="btn block mt8" id="btnAlive"><i data-icon="sparkle"></i><span>Kendi kendine yaşa</span></button>
+        <div class="label">Duygular</div>
+        <div class="emo-grid" id="emoGrid"></div>
+        <ul class="voice-log" id="voiceLog"></ul>
+        <p class="hint" id="petLearn"></p>
+        <details class="fold">
+          <summary>Nasıl çalışır?</summary>
+          <p class="hint">Yüzüne ya da <b>Sev</b>’e dokun, veya robotun üstündeki butona bas: sevildiğini anlar. Az önce yaptığı şey sevildiyse onu öğrenir ve daha sık yapar; en çok sevildiği yeri de haritada hatırlar. Uzun süre ilgilenilmezse canı sıkılır, yorulunca uyur.</p>
+          <p class="hint"><b>Konuş</b>’a basıp şunları söyleyebilirsin: “ileri git”, “50 santim geri gel”, “sağa dön”, “arkanı dön”, “dur”, “dans et”, “şarkı söyle”, “şaka yap”, “adın ne”, “benim adım Ali”, “adın Bıdık olsun”, “nasılsın”, “önünde ne var”, “çizgiyi izle”, “beni takip et”, “eve git”, “uyu”, “mutlu ol”…</p>
+        </details>
       </div>
     </section>
 
@@ -108,7 +134,8 @@
           <button class="btn" id="btnExplore"><i data-icon="explore"></i><span>Otomatik keşif</span></button>
         </div>
 
-        <div class="label">Harita</div>
+        <details class="fold">
+          <summary>Haritayı kaydet, yükle, temizle</summary>
         <div class="grid2">
           <button class="btn" id="btnResetPose"><i data-icon="reset"></i>Konumu sıfırla</button>
           <button class="btn" id="btnClearMap"><i data-icon="trash"></i>Temizle</button>
@@ -116,12 +143,14 @@
           <button class="btn" id="btnLoadMap"><i data-icon="upload"></i>Yükle</button>
         </div>
         <button class="btn quiet block" id="btnPng"><i data-icon="image"></i>Resim olarak kaydet</button>
+        </details>
       </div>
     </section>
 
     <section class="sheet" id="sheet-auto">
-      <div class="sheet-head"><h2>Otonom</h2><button class="ibtn" data-sheet-close><i data-icon="x"></i></button></div>
+      <div class="sheet-head"><h2>Akıllı</h2><button class="ibtn" data-sheet-close><i data-icon="x"></i></button></div>
       <div class="sheet-body">
+        <div class="label first">Robot kendi başına</div>
         <div class="modes">
           <button class="mode" data-mode="0"><i data-icon="manual"></i><b>Manuel</b><small>Sen sürersin</small></button>
           <button class="mode" data-mode="1"><i data-icon="line"></i><b>Çizgi izle</b><small>Siyah bandı takip eder</small></button>
@@ -129,12 +158,7 @@
           <button class="mode" data-mode="3"><i data-icon="follow"></i><b>Takip et</b><small>Önündeki cismi izler</small></button>
         </div>
         <div class="slider"><span>Mod hızı</span><input type="range" min="80" max="255" step="5" data-setting="modeSpeed"><b data-setting-val="modeSpeed"></b></div>
-      </div>
-    </section>
-
-    <section class="sheet" id="sheet-sense">
-      <div class="sheet-head"><h2>Sensörler</h2><button class="ibtn" data-sheet-close><i data-icon="x"></i></button></div>
-      <div class="sheet-body">
+        <div class="label">Mesafe sensörü</div>
         <canvas id="radar" class="radar"></canvas>
         <div class="radar-legend"><span><i class="lg live"></i>şu an</span><span><i class="lg pt"></i>ölçülen engel</span><span class="grow"></span><span id="radarRange">2 m</span></div>
         <div class="slider servo-only"><span>Sensör yönü</span><input type="range" id="servo" min="0" max="180" step="5" value="90"><b id="servoVal">90°</b></div>
@@ -149,6 +173,8 @@
         <p class="hint" id="usDiagRes"></p>
         <div class="note hidden" id="sonarlessNote"><b>Sensörsüz mod.</b> Sürüş, harita, “oraya git”, rota, makrolar ve çizgi izleme çalışır. Harita robotun gittiği yoldan çizilir; duvar ve engelleri Harita → <b>Engel</b> aracıyla parmağınla çizebilirsin. Tarama, engelden kaçma, takip ve otomatik keşif sensör gerektirir.</div>
 
+        <details class="fold">
+          <summary>Ayrıntılar · çizgi sensörü, motorlar, konum</summary>
         <div class="label">Çizgi sensörü · Buton</div>
         <div class="line-row">
           <div class="ls" id="lsL">L</div><div class="ls" id="lsC">C</div><div class="ls" id="lsR">R</div>
@@ -168,8 +194,10 @@
           <div><small>Yol m</small><b id="stOdo">0</b></div>
           <div><small>Hücre</small><b id="stCells">0</b></div>
         </div>
+        </details>
       </div>
     </section>
+
 
     <section class="sheet" id="sheet-more">
       <div class="sheet-head"><h2>Diğer</h2><button class="ibtn" data-sheet-close><i data-icon="x"></i></button></div>
@@ -182,12 +210,15 @@
         <button class="btn block" id="btnRec"><i data-icon="rec"></i><span>Kaydı başlat</span></button>
         <ul class="macros" id="macroList"></ul>
 
-        <div class="label">Konsol <label class="sw small inline"><input type="checkbox" id="showTele"><span></span>telemetri</label></div>
+        <details class="fold">
+          <summary>Konsol (gelişmiş)</summary>
+        <label class="sw small inline"><input type="checkbox" id="showTele"><span></span>telemetriyi göster</label>
         <div class="log" id="log"></div>
         <form id="cmdForm" class="cmd">
           <input id="cmdInput" placeholder="Komut (ör. B 2000 300)" autocomplete="off" autocapitalize="off" spellcheck="false">
           <button class="btn" type="submit">Gönder</button>
         </form>
+        </details>
 
         <div class="grid2 mt">
           <button class="btn" id="btnSettings2"><i data-icon="settings"></i>Ayarlar</button>
@@ -199,9 +230,9 @@
     <!-- Alt sekmeler -->
     <nav class="tabbar" id="tabbar">
       <button class="tb active" data-sheet="drive"><i data-icon="gamepad"></i><span>Sür</span></button>
+      <button class="tb" data-sheet="pet"><i data-icon="heart"></i><span id="tbPetName">Mebo</span></button>
       <button class="tb" data-sheet="map"><i data-icon="route"></i><span>Harita</span></button>
-      <button class="tb" data-sheet="auto"><i data-icon="zap"></i><span>Otonom</span></button>
-      <button class="tb" data-sheet="sense"><i data-icon="radar"></i><span>Sensör</span></button>
+      <button class="tb" data-sheet="auto"><i data-icon="zap"></i><span>Akıllı</span></button>
       <button class="tb" data-sheet="more"><i data-icon="terminal"></i><span>Diğer</span></button>
     </nav>
   </div>
@@ -342,6 +373,8 @@
   <script src="js/grid.js"></script>
   <script src="js/map.js"></script>
   <script src="js/widgets.js"></script>
+  <script src="js/pet.js"></script>
+  <script src="js/voice.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -57,6 +57,9 @@
       this._renderMacros();
       this._renderSettings();
       MK.Sim.onBeep = (f, ms) => this._beepAudio(f, ms);
+      this.pet = new MK.Pet(this);
+      this.voice = MK.voice = new MK.Voice(this, this.pet);
+      this._bindPet();
 
       setInterval(() => this._ping(), 2000);
       setInterval(() => { this.teleRate = this.teleCount; this.teleCount = 0; }, 1000);
@@ -122,6 +125,7 @@
       this._setStatus('on', `${name}`);
       this.log(`${this.link.label} bağlandı: ${name}`, 'sys');
       toast(`Bağlandı: ${name}`, 'ok');
+      this.pet.onConnect();
       if (this.isSim) {
         this.pose = { ...this.sim.pose };
         this.displayPose = { ...this.pose };
@@ -155,6 +159,7 @@
       this.usPins = undefined; this._echoSeen = false; this.fwVersion = null;
       this.connected = false;
       this.link = null;
+      this.pet.stopAll();
       this._stopAutomation();
       this.tele.l = this.tele.r = 0;
       this._setStatus('off', 'Bağlı değil');
@@ -196,7 +201,10 @@
           if (this.tele.mode !== this.mode && !this._modePending) { this.mode = this.tele.mode; this._renderMode(); }
           this.teleCount++;
           // sonar hiç yankı vermiyorsa kullanıcıyı bir kez uyar
-          if (this.tele.dist > 0) this._sonarZeroSince = 0;
+          if (this.tele.dist > 0) {
+            this._sonarZeroSince = 0;
+            if (this.usPins === false) { this.usPins = { trig: 8, echo: 7 }; this._renderUsInfo(); toast('Mesafe sensörü ölçüm vermeye başladı!', 'ok'); }
+          }
           else if (!this._sonarWarned && !this.isSim && !this._sonarOff()) {
             this._sonarZeroSince = this._sonarZeroSince || now;
             if (now - this._sonarZeroSince > 6000) {
@@ -240,7 +248,7 @@
             } else {
               this.usPins = { trig: +p[2], echo: +p[3] };
               this.log(`Ultrasonik sensör bulundu: TRIG=${pin(+p[2])}, ECHO=${pin(+p[3])}`, 'sys');
-              if (this._usSearch) toast(`Mesafe sensörü bulundu (TRIG ${pin(+p[2])}, ECHO ${pin(+p[3])}).`, 'ok');
+              if (this._usSearch || this._usNoneShown) toast(`Mesafe sensörü bulundu (TRIG ${pin(+p[2])}, ECHO ${pin(+p[3])}).`, 'ok');
             }
             this._usSearch = false;
             this._renderUsInfo();
@@ -249,11 +257,12 @@
           if (p[1] === 'USDIAG') { this._usDiag(p.slice(2).map(Number)); break; }
           this.fwVersion = p.slice(1).join(' ');
           this.log(`Robot yazılımı: ${this.fwVersion}`, 'sys');
-          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.3) toast('Robottaki yazılım eski. Mesafe sensörünün çalışması için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle.', 'warn', 10000);
+          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.4) toast('Robottaki yazılım eski. Mesafe sensörü düzeltmesi ve duygu sesleri için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.4).', 'warn', 10000);
           break;
         case 'E':
           if (p[1] === 'BTN') {
-            toast('Robot üzerindeki butonla durduruldu.', 'warn');
+            this.pet.stopAll();
+            if (S.get('petReact')) this.pet.onButton(); else toast('Robot üzerindeki butonla durduruldu.', 'warn');
             this._stopAutomation();
             this.mode = 0; this._renderMode();
           }
@@ -440,6 +449,8 @@
       }
     }
     emergencyStop() {
+      this.pet.stopAll();
+      if (this.voice.task) { this.voice.task = null; this.override = null; }
       this._stopAutomation();
       this.out = { l: 0, r: 0 };
       if (this.mode !== 0) { this.mode = 0; this._renderMode(); }
@@ -816,6 +827,11 @@
       this._pollGamepad();
       this._updateDisplayPose();
 
+      const drv = this._hasDriveInput();
+      if (drv) {
+        this.pet.userInput();
+        if (this.voice.task) { this.voice.task = null; this.override = null; }
+      }
       if (this.connected) {
         let target = null;
         let smooth = false;
@@ -832,8 +848,12 @@
           else if (this.nav) target = this._navStep();
           else if (this.exploring) target = { l: 0, r: 0 };
           else if (this.mode === 0) {
-            target = this._applyBrake(this._manualTarget());
-            smooth = S.get('smooth');
+            const pt = drv ? null : this.pet.drive();
+            if (pt) target = this._applyBrake(pt);
+            else {
+              target = this._applyBrake(this._manualTarget());
+              smooth = S.get('smooth');
+            }
           } else if (this._hasDriveInput()) {
             this.setMode(0);
           }
@@ -851,6 +871,7 @@
           this._sendDrive(this.out.l, this.out.r);
         }
       }
+      this.pet.tick(dt, now);
       this.map.draw();
       this.radar.heading = this.displayPose.th;
       this.radar.wheels = { l: this.connected ? this.tele.l : 0, r: this.connected ? this.tele.r : 0 };
@@ -1025,6 +1046,22 @@
       $$('.servo-only').forEach((e) => e.classList.toggle('hidden', !onServo));
       const sb = $('#btnScan span');
       if (sb) sb.textContent = onServo ? 'Çevreyi tara' : 'Tara (360°)';
+    }
+    _bindPet() {
+      const p = this.pet;
+      const nm = $('#petName');
+      const setName = () => { $('#tbPetName').textContent = p.name; if (document.activeElement !== nm) nm.value = p.name; };
+      p.onName = setName; setName();
+      nm.addEventListener('input', () => { p.name = nm.value.trim() || 'Mebo'; setName(); });
+      nm.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nm.blur(); });
+      $('#btnPet').onclick = () => p.pet();
+      $('#petFaceWrap').onclick = () => p.pet();
+      $('#btnAlive').onclick = () => p.setAlive(!p.alive);
+      $$('.mic').forEach((b) => (b.onclick = () => this.voice.listen()));
+      const g = $('#emoGrid');
+      g.innerHTML = Object.entries(MK.PET_EMO).map(([k, e]) => `<button class="emo" data-emo="${k}"><span>${e.icon}</span><small>${e.name}</small></button>`).join('');
+      g.onclick = (e) => { const b = e.target.closest('[data-emo]'); if (b) p.emote(b.dataset.emo); };
+      p._renderStats();
     }
     openSheet(name) {
       this.sheet = name || null;
@@ -1208,8 +1245,8 @@
       $('#mRtt').textContent = connected && this.rtt != null ? `${Math.round(this.rtt)} ms` : '–';
       $('#mRate').textContent = !connected ? '–' : this.scanning ? 'tarama' : `${this.teleRate} Hz`;
       const mp = $('#modePill');
-      mp.textContent = this.nav ? 'Navigasyon' : this.exploring ? 'Keşif' : this.playing ? 'Makro' : MODE_NAMES[this.mode] || 'Manuel';
-      mp.classList.toggle('hidden', !(connected && (this.nav || this.exploring || this.playing || this.mode)));
+      mp.textContent = this.nav ? 'Navigasyon' : this.exploring ? 'Keşif' : this.playing ? 'Makro' : this.pet.sleeping ? 'Uyuyor' : this.pet.alive ? 'Kendi kendine' : MODE_NAMES[this.mode] || 'Manuel';
+      mp.classList.toggle('hidden', !(connected && (this.nav || this.exploring || this.playing || this.mode || this.pet.alive || this.pet.sleeping)));
       $('#brakeWarn').classList.toggle('show', this.brakeActive);
       $('#coords').textContent = this._mouseText || '';
       // navigasyon durumu
@@ -1276,6 +1313,8 @@
         switch (e.code) {
           case 'Space': e.preventDefault(); this.emergencyStop(); break;
           case 'KeyH': this.horn(); break;
+          case 'KeyV': this.voice.listen(); break;
+          case 'KeyL': this.pet.pet(); break;
           case 'KeyR': this.scan(); break;
           case 'KeyQ': this.setServo((+$('#servo').value) + 15); break;
           case 'KeyE': this.setServo((+$('#servo').value) - 15); break;
