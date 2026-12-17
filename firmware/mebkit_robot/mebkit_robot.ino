@@ -1,6 +1,6 @@
 /*
   ==========================================================================
-   MEBKİT Mobil Robot Platformu - Kontrol Merkezi Robot Yazılımı  v1.4
+   MEBKİT Mobil Robot Platformu - Kontrol Merkezi Robot Yazılımı  v1.5
   ==========================================================================
    Bu yazılım Arduino Uno + MEBKİT motor sürücü kartı için yazılmıştır ve
    bilgisayardaki "MEBKİT Kontrol Merkezi" uygulaması ile HM-10 Bluetooth
@@ -40,7 +40,7 @@
      Y <no>             Duygu sesi: 0 mutlu 1 üzgün 2 şaşkın 3 meraklı 4 uykulu 5 sevgi
                         6 huysuz 7 merhaba 8 hayır 9 tamam 10 korku 11 gülme 12 heyecan 13 iç çekme
      P <n>              Ping -> "P,<n>"
-     I                  Bilgi -> "I,MEBKIT,1.4" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
+     I                  Bilgi -> "I,MEBKIT,1.5" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
      D                  Ultrasonik sensör pinlerini yeniden ara
      Q                  Ultrasonik teşhis -> "I,USDIAG,<D7>,<D8>,<t8e7 µs>,<t7e8 µs>"
    Telemetri:
@@ -78,7 +78,7 @@ const uint8_t PIN_M2A = 9, PIN_M2B = 10;   // Sağ motor
 const uint8_t PIN_TRIG = 8, PIN_ECHO = 7;
 // TRIG/ECHO kabloları ters takılırsa yazılım bunu kendisi fark edip pinleri değiştirir.
 uint8_t pinTrig = PIN_TRIG, pinEcho = PIN_ECHO;
-uint8_t sonarMiss = 0;
+uint16_t sonarMiss = 0;
 bool sonarOk = false;
 uint8_t echoBusy = 0;   // bir kez yankı alındıysa pin sırası sabitlenir
 const uint8_t PIN_SERVO = 11;
@@ -213,8 +213,18 @@ unsigned long diagPulse(uint8_t trig, uint8_t echo) {
   delay(20);
   return w;
 }
+// Hızlı deneme (en çok ~45 ms): tetikten sonra Echo LOW'dan HIGH'a geçiyor mu?
+// Robot bu sırada komutları kaçırmasın diye uzun beklemeler YOK.
+bool quickPulse(uint8_t trig, uint8_t echo) {
+  pinMode(echo, INPUT); pinMode(trig, OUTPUT); digitalWrite(trig, LOW);
+  if (!waitLow(echo, 3)) return false;          // Echo takılı kalmış: sensör değil
+  digitalWrite(trig, HIGH); delayMicroseconds(TRIG_HIGH_US); digitalWrite(trig, LOW);
+  unsigned long t0 = micros();
+  while (micros() - t0 < 30000UL) if (digitalRead(echo) == HIGH) return true;
+  return false;
+}
 bool tryPair(uint8_t t, uint8_t e) {
-  for (uint8_t k = 0; k < 4; k++) if (diagPulse(t, e) > 0) return true;
+  for (uint8_t k = 0; k < 2; k++) { if (quickPulse(t, e)) return true; delay(5); }
   return false;
 }
 void printUs() {
@@ -258,7 +268,7 @@ void sonarAutoDetect(int d) {
     return;
   }
   if (sonarOk) return;
-  if (++sonarMiss >= 80 && curL == 0 && curR == 0 && mode == MODE_MANUAL) {   // ~5 sn
+  if (++sonarMiss >= 250 && curL == 0 && curR == 0 && mode == MODE_MANUAL) {   // ~15 sn
     sonarMiss = 0;
     sonarDetect();
   }
@@ -536,7 +546,7 @@ void handleCommand(char* s) {
     case 'W': watchdogMs = (unsigned int)max(200L, a[0]); break;
     case 'K': cfgFlags = (uint8_t)a[0]; cfgTrim = constrain((int)a[1], -40, 40); applyMotors(); break;
     case 'P': LINK.print(F("P,")); LINK.println(a[0]); break;
-    case 'I': LINK.println(F("I,MEBKIT,1.4")); printUs();
+    case 'I': LINK.println(F("I,MEBKIT,1.5")); printUs();
               break;
     case 'D': setMotors(0, 0); sonarDetect(); break;
     case 'Q': setMotors(0, 0); sonarDiag(); break;
@@ -584,7 +594,7 @@ void setup() {
   LINK.begin(BT_BAUD);
   randomSeed(analogRead(A3));
   servoAngle = 90;                 // MEBKİT'te servo yok; ayarlarda açılırsa kullanılır
-  LINK.println(F("I,MEBKIT,1.4"));
+  LINK.println(F("I,MEBKIT,1.5"));
   sonarDetect();                   // ultrasonik sensörün pinlerini bul
   if (sonarOk) playSound(7);        // merhaba!
   else { beep(1800, 80); delay(120); beep(900, 300); }   // sensör yoksa kalın uzun bip
