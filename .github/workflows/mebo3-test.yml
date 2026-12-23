@@ -17,30 +17,35 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Mebo 3 APK
+      - name: BLE yazma politikası testi
+        run: |
+          mkdir -p /tmp/mebo-ble-tests
+          javac -d /tmp/mebo-ble-tests mebo3/android/app/src/main/java/com/mebo/robot3/BleWritePolicy.java mebo3/android/tests/BleWritePolicyTest.java
+          java -cp /tmp/mebo-ble-tests com.mebo.robot3.BleWritePolicyTest
+      - name: Mebo 3.1 APK
         run: gradle -p mebo3/android assembleDebug --no-daemon
       - name: APK dosyası
-        run: cp mebo3/android/app/build/outputs/apk/debug/app-debug.apk Mebo-3.0-TEST.apk
+        run: cp mebo3/android/app/build/outputs/apk/debug/app-debug.apk Mebo-3.1-TEST.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Mebo-3.0-TEST
-          path: Mebo-3.0-TEST.apk
+          name: Mebo-3.1-TEST
+          path: Mebo-3.1-TEST.apk
           retention-days: 14
       - name: Tek pakette kolay kurulum
         run: |
-          mkdir -p Mebo-3.0-Kurulum
-          cp Mebo-3.0-TEST.apk Mebo-3.0-Kurulum/
-          cp -r mebo3/firmware/mebo3_robot Mebo-3.0-Kurulum/
-          cp mebo3/firmware/mebo3_robot.hex Mebo-3.0-Kurulum/
-          cp -r mebo3/web Mebo-3.0-Kurulum/
-          cp mebo3/README.md mebo3/Baslat.bat mebo3/baslat.sh Mebo-3.0-Kurulum/
-          mkdir -p Mebo-3.0-Kurulum/firmware
-          mv Mebo-3.0-Kurulum/mebo3_robot Mebo-3.0-Kurulum/mebo3_robot.hex Mebo-3.0-Kurulum/firmware/
-          zip -qr Mebo-3.0-Kurulum.zip Mebo-3.0-Kurulum
+          mkdir -p Mebo-3.1-Kurulum
+          cp Mebo-3.1-TEST.apk Mebo-3.1-Kurulum/
+          cp -r mebo3/firmware/mebo3_robot Mebo-3.1-Kurulum/
+          cp mebo3/firmware/mebo3_robot.hex Mebo-3.1-Kurulum/
+          cp -r mebo3/web Mebo-3.1-Kurulum/
+          cp mebo3/README.md mebo3/Baslat.bat mebo3/baslat.sh Mebo-3.1-Kurulum/
+          mkdir -p Mebo-3.1-Kurulum/firmware
+          mv Mebo-3.1-Kurulum/mebo3_robot Mebo-3.1-Kurulum/mebo3_robot.hex Mebo-3.1-Kurulum/firmware/
+          zip -qr Mebo-3.1-Kurulum.zip Mebo-3.1-Kurulum
       - uses: actions/upload-artifact@v4
         with:
-          name: Mebo-3.0-Kurulum
-          path: Mebo-3.0-Kurulum.zip
+          name: Mebo-3.1-Kurulum
+          path: Mebo-3.1-Kurulum.zip
           retention-days: 14
   firmware:
     runs-on: ubuntu-latest

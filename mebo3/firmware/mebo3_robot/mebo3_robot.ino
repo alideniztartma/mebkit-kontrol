@@ -1,18 +1,19 @@
-/* Mebo 3 — independent firmware for the Arduino Uno school robot.
+/* Mebo 3.1 — independent firmware for the Arduino Uno school robot.
    No legacy protocol, servo, encoder or IMU. UART: 9600, ASCII/LF. */
 #include <Arduino.h>
 #include <stdlib.h>
 #include <string.h>
 
 namespace Mebo {
-constexpr uint8_t LEFT_A=5, LEFT_B=6, RIGHT_A=9, RIGHT_B=10;
+// Verified against the school's working F/B motor test: positive = D6 / D9.
+constexpr uint8_t LEFT_A=6, LEFT_B=5, RIGHT_A=9, RIGHT_B=10;
 constexpr uint8_t TRIGGER=8, ECHO=7, BUTTON=12, BUZZER=13;
 constexpr uint16_t LEASE_MS=600, TELEMETRY_MS=200, SAMPLE_MS=65;
 constexpr uint8_t BRAKE_CM=15, CLEAR_CM=19;
 enum class Mode : uint8_t { Idle, Manual, Line, Avoid, Follow };
 Mode mode=Mode::Idle;
 bool session=false, sonarEnabled=true, blocked=false;
-bool leftInvert=false,rightInvert=false,lineInvert=false;
+bool leftInvert=false,rightInvert=false,lineInvert=true; // white line is LOW
 int lineThreshold=500;
 int targetLeft=0,targetRight=0,actualLeft=0,actualRight=0;
 int lineL=0,lineC=0,lineR=0,distance=-1;
@@ -46,7 +47,7 @@ void motors(int l,int r){
   outputPair(LEFT_A,LEFT_B,leftInvert?-l:l);
   outputPair(RIGHT_A,RIGHT_B,rightInvert?-r:r);
 }
-void hornOff(){hornUntil=0;noTone(BUZZER);digitalWrite(BUZZER,LOW);}
+void hornOff(){hornUntil=0;digitalWrite(BUZZER,LOW);}
 void stop(){
   mode=Mode::Idle;targetLeft=targetRight=0;turnActive=false;motors(0,0);hornOff();
 }
@@ -149,13 +150,13 @@ void command(char* line){
   }
   if(!count)return;
   const char* cmd=token[0];
-  if(count==1&&!strcmp(cmd,"STOP")){stop();reply("OK");return;}
-  if(count==1&&!strcmp(cmd,"HELLO")){stop();session=true;reply("MEBO 3");return;}
+  if(count==1&&(!strcmp(cmd,"STOP")||!strcmp(cmd,"S"))){stop();reply("OK");return;}
+  if(count==1&&(!strcmp(cmd,"?")||!strcmp(cmd,"HELLO"))){stop();session=true;reply("MEBO 3.1");return;}
   if(count==1&&!strcmp(cmd,"PING")){
     if(autonomous()&&!buttonHeld)renewed=millis();
     reply("PONG");return;
   }
-  if(!session){reply("ERR HELLO");return;}
+  if(!session){reply("ERR PROBE");return;}
   if(!strcmp(cmd,"DRIVE")){
     int l,r;if(count!=3||!parseInt(token[1],-255,255,l)||!parseInt(token[2],-255,255,r)){reply("ERR ARGS");return;}
     if(buttonHeld){stop();reply("ERR BUTTON");return;}
@@ -175,7 +176,7 @@ void command(char* line){
   }
   if(count==1&&!strcmp(cmd,"HORN")){
     if(buttonHeld){reply("ERR BUTTON");return;}
-    tone(BUZZER,1200);hornUntil=millis()+180;reply("OK");return;
+    digitalWrite(BUZZER,HIGH);hornUntil=millis()+180;reply("OK");return;
   }
   if(!strcmp(cmd,"SONAR")){
     int on;
@@ -225,7 +226,10 @@ void setup(){
   using namespace Mebo;
   const uint8_t outputs[]={LEFT_A,LEFT_B,RIGHT_A,RIGHT_B,TRIGGER,BUZZER};for(uint8_t pin:outputs){pinMode(pin,OUTPUT);digitalWrite(pin,LOW);}
   pinMode(ECHO,INPUT);pinMode(BUTTON,INPUT_PULLUP);
-  pinMode(A0,INPUT);pinMode(A1,INPUT);pinMode(A2,INPUT);
+  pinMode(A0,INPUT_PULLUP);pinMode(A1,INPUT_PULLUP);pinMode(A2,INPUT_PULLUP);
+  lineL=analogRead(A0);lineC=analogRead(A1);lineR=analogRead(A2);
+  // Keep standard Timer0/Timer1 prescalers: changing Timer0 breaks Arduino timing.
+
 #if defined(__AVR_ATmega328P__)
   PCICR|=_BV(PCIE2);PCMSK2|=_BV(PCINT23);
 #endif

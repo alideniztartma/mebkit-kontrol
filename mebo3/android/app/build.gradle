@@ -3,11 +3,11 @@ android {
     namespace 'com.mebo.robot3'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.mebo.robot3.test'
+        applicationId 'com.mebo.robot3.test31'
         minSdk 23
         targetSdk 34
-        versionCode 300
-        versionName '3.0-test'
+        versionCode 301
+        versionName '3.1-test'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
