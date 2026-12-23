@@ -1,6 +1,6 @@
 /*
   ==========================================================================
-   MEBKİT Mobil Robot Platformu - Kontrol Merkezi Robot Yazılımı  v1.7
+   MEBKİT Mobil Robot Platformu - Kontrol Merkezi Robot Yazılımı  v1.4
   ==========================================================================
    Bu yazılım Arduino Uno + MEBKİT motor sürücü kartı için yazılmıştır ve
    bilgisayardaki "MEBKİT Kontrol Merkezi" uygulaması ile HM-10 Bluetooth
@@ -24,10 +24,7 @@
    * Servo kütüphanesi (Servo.h) Timer1'i kullandığı için D9/D10 PWM'ini
      (sağ motor) bozar. Bu yüzden servo burada yazılımsal darbe ile sürülür.
 
-   Haberleşme protokolü (her komut bir satır, '\n' ile biter).
-   Her komut  #<komut>*<sağlama>  biçiminde gönderilir (ör. "#M 150 150*2A";
-   sağlama = komut metninin baytlarının XOR'u, onaltılık). '#' olmayan satırlar
-   yok sayılır. Uygulamanın Konsol'u komutları kendisi çerçeveler.
+   Haberleşme protokolü (her komut bir satır, '\n' ile biter):
      M <sol> <sag>      Motor hızları (-255..255). Manuel moda geçer.
      S                  Dur (manuel moda geçer)
      V <aci>            Servo açısı (0..180, 90 = ileri)
@@ -39,11 +36,11 @@
      W <ms>             Güvenlik (watchdog) süresi
      K <bayrak> <trim>  Ayar: bit0 Motor1 ters, bit1 Motor2 ters, bit2 sol/sağ değiş,
                         bit3 servo ters, bit4 çizgi sensörü ters,
-                        bit5 mesafe sensörü servo üzerinde, bit6 mesafe sensörü kapalı ; trim -40..40 (%)
+                        bit5 mesafe sensörü servo üzerinde ; trim -40..40 (%)
      Y <no>             Duygu sesi: 0 mutlu 1 üzgün 2 şaşkın 3 meraklı 4 uykulu 5 sevgi
                         6 huysuz 7 merhaba 8 hayır 9 tamam 10 korku 11 gülme 12 heyecan 13 iç çekme
      P <n>              Ping -> "P,<n>"
-     I                  Bilgi -> "I,MEBKIT,1.7" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
+     I                  Bilgi -> "I,MEBKIT,1.4" ve "I,US,<trig>,<echo>" (ya da "I,US,NONE")
      D                  Ultrasonik sensör pinlerini yeniden ara
      Q                  Ultrasonik teşhis -> "I,USDIAG,<D7>,<D8>,<t8e7 µs>,<t7e8 µs>"
    Telemetri:
@@ -81,7 +78,7 @@ const uint8_t PIN_M2A = 9, PIN_M2B = 10;   // Sağ motor
 const uint8_t PIN_TRIG = 8, PIN_ECHO = 7;
 // TRIG/ECHO kabloları ters takılırsa yazılım bunu kendisi fark edip pinleri değiştirir.
 uint8_t pinTrig = PIN_TRIG, pinEcho = PIN_ECHO;
-uint16_t sonarMiss = 0;
+uint8_t sonarMiss = 0;
 bool sonarOk = false;
 uint8_t echoBusy = 0;   // bir kez yankı alındıysa pin sırası sabitlenir
 const uint8_t PIN_SERVO = 11;
@@ -216,18 +213,8 @@ unsigned long diagPulse(uint8_t trig, uint8_t echo) {
   delay(20);
   return w;
 }
-// Hızlı deneme (en çok ~45 ms): tetikten sonra Echo LOW'dan HIGH'a geçiyor mu?
-// Robot bu sırada komutları kaçırmasın diye uzun beklemeler YOK.
-bool quickPulse(uint8_t trig, uint8_t echo) {
-  pinMode(echo, INPUT); pinMode(trig, OUTPUT); digitalWrite(trig, LOW);
-  if (!waitLow(echo, 3)) return false;          // Echo takılı kalmış: sensör değil
-  digitalWrite(trig, HIGH); delayMicroseconds(TRIG_HIGH_US); digitalWrite(trig, LOW);
-  unsigned long t0 = micros();
-  while (micros() - t0 < 30000UL) if (digitalRead(echo) == HIGH) return true;
-  return false;
-}
 bool tryPair(uint8_t t, uint8_t e) {
-  for (uint8_t k = 0; k < 2; k++) { if (quickPulse(t, e)) return true; delay(5); }
+  for (uint8_t k = 0; k < 4; k++) if (diagPulse(t, e) > 0) return true;
   return false;
 }
 void printUs() {
@@ -271,7 +258,7 @@ void sonarAutoDetect(int d) {
     return;
   }
   if (sonarOk) return;
-  if (++sonarMiss >= 250 && curL == 0 && curR == 0 && mode == MODE_MANUAL) {   // ~15 sn
+  if (++sonarMiss >= 80 && curL == 0 && curR == 0 && mode == MODE_MANUAL) {   // ~5 sn
     sonarMiss = 0;
     sonarDetect();
   }
@@ -549,7 +536,7 @@ void handleCommand(char* s) {
     case 'W': watchdogMs = (unsigned int)max(200L, a[0]); break;
     case 'K': cfgFlags = (uint8_t)a[0]; cfgTrim = constrain((int)a[1], -40, 40); applyMotors(); break;
     case 'P': LINK.print(F("P,")); LINK.println(a[0]); break;
-    case 'I': LINK.println(F("I,MEBKIT,1.7")); printUs();
+    case 'I': LINK.println(F("I,MEBKIT,1.4")); printUs();
               break;
     case 'D': setMotors(0, 0); sonarDetect(); break;
     case 'Q': setMotors(0, 0); sonarDiag(); break;
@@ -557,46 +544,14 @@ void handleCommand(char* s) {
   }
 }
 
-// -------------------------------------------------------------------------
-//  Güvenli komut çerçevesi:  #<komut>*<XOR sağlama, hex>
-//  Bluetooth hattına parazit (bozuk bayt) karışsa ya da robotun kendi çıktısı
-//  geri dönse bile yalnızca '#' ile başlayan ve sağlaması tutan komutlar uygulanır.
-//  Uygulamanın Konsol'undan yazılan komutlar otomatik olarak çerçevelenir.
-// -------------------------------------------------------------------------
-unsigned int dropCount = 0;
-unsigned long lastDropMs = 0;
-void processLine(char* buf) {
-  char* s = strrchr(buf, '#');             // son '#' sonrası: önündeki çöp atılır
-  if (!s) { dropCount++; return; }
-  s++;
-  char* star = strchr(s, '*');
-  if (!star) { dropCount++; return; }      // sağlamasız satır: parazit olabilir
-  {
-    *star = 0;
-    uint8_t x = 0;
-    for (char* q = s; *q; q++) x ^= (uint8_t)*q;
-    char* e;
-    long cs = strtol(star + 1, &e, 16);
-    if (e == star + 1 || cs != x) { dropCount++; return; }
-  }
-  if (!*s) { dropCount++; return; }
-  handleCommand(s);
-}
 void pollLink() {
   while (LINK.available()) {
     char c = LINK.read();
     if (c == '\n' || c == '\r') {
-      if (rxLen) { rxBuf[rxLen] = 0; processLine(rxBuf); rxLen = 0; }
-    } else if (c < 32 || c > 126) {
-      // yazdırılamayan bayt: parazit
+      if (rxLen) { rxBuf[rxLen] = 0; handleCommand(rxBuf); rxLen = 0; }
     } else if (rxLen < sizeof(rxBuf) - 1) {
       rxBuf[rxLen++] = c;
-    } else { rxLen = 0; dropCount++; }      // çok uzun satır: çöp
-  }
-  if (dropCount && millis() - lastDropMs > 3000) {
-    lastDropMs = millis();
-    LINK.print(F("I,DROP,")); LINK.println(dropCount);
-    dropCount = 0;
+    }
   }
 }
 
@@ -629,7 +584,7 @@ void setup() {
   LINK.begin(BT_BAUD);
   randomSeed(analogRead(A3));
   servoAngle = 90;                 // MEBKİT'te servo yok; ayarlarda açılırsa kullanılır
-  LINK.println(F("I,MEBKIT,1.7"));
+  LINK.println(F("I,MEBKIT,1.4"));
   sonarDetect();                   // ultrasonik sensörün pinlerini bul
   if (sonarOk) playSound(7);        // merhaba!
   else { beep(1800, 80); delay(120); beep(900, 300); }   // sensör yoksa kalın uzun bip
@@ -646,8 +601,7 @@ void loop() {
   soundLoop();
 
   // Çizgi izlerken ölçüm yapılmaz (ölçüm 15-45 ms sürer, çizgiyi kaçırtır)
-  if (cfgFlags & 64) lastDist = 0;   // sensör kapalı (uygulama ayarı)
-  else if (mode != MODE_LINE && now - lastSonarMs >= 60) {     // HC-SR04 için önerilen en kısa ölçüm aralığı
+  if (mode != MODE_LINE && now - lastSonarMs >= 60) {     // HC-SR04 için önerilen en kısa ölçüm aralığı
     lastSonarMs = now;
     int d = readDistance();
     if (d >= 0) { lastDist = d; echoBusy = 0; sonarAutoDetect(d); }

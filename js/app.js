@@ -52,6 +52,7 @@
       this.map = new MK.MapView($('#map'), this);
       this.radar = new MK.Radar($('#radar'));
       this._bindMap();
+      this._restoreMap();
       this._bindKeyboard();
       this._renderMacros();
       this._renderSettings();
@@ -143,18 +144,6 @@
           this.openSheet('connect');
         }, 4500);
       }
-      // Eski robot yazılımı (1.5 ve öncesi) çerçeveli komutları anlamaz: cevap gelmezse düz gönder
-      clearTimeout(this._fwCheck);
-      if (!this.isSim) {
-        const l = this.link;
-        this._fwCheck = setTimeout(() => {
-          if (this.link !== l || !this.connected || this.fwVersion || !l.framed) return;
-          l.framed = false;
-          this.log('Robot yazılımı eski (1.6 öncesi): komutlar çerçevesiz gönderiliyor. Parazite dayanıklı sürüm için robot yazılımını güncelle.', 'err');
-          toast('Robot yazılımı eski. firmware/mebkit_robot.ino dosyasını robota yükle (1.6).', 'warn', 9000);
-          l.send('I'); this.sendConfig(); l.send(`T ${S.get('telemetryMs')}`); l.send(`W ${S.get('watchdogMs')}`);
-        }, 3000);
-      }
       this.link.send(`T ${S.get('telemetryMs')}`);
       this.link.send(`W ${S.get('watchdogMs')}`);
       this.mode = 0;
@@ -185,7 +174,7 @@
     sendConfig() {
       if (!this.connected) return;
       const flags = (S.get('invertM1') ? 1 : 0) | (S.get('invertM2') ? 2 : 0) | (S.get('swapMotors') ? 4 : 0) |
-        (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0) | (S.get('noSonar') ? 64 : 0);
+        (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0);
       this.link.send(`K ${flags} ${Math.round(S.get('trim'))}`, 'K');
     }
     send(line, key) { if (this.connected) return this.link.send(line, key); return false; }
@@ -265,15 +254,10 @@
             this._renderUsInfo();
             break;
           }
-          if (p[1] === 'DROP') {
-            this.log(`Bluetooth hattında parazit: son 3 sn'de ${p[2]} bozuk satır yok sayıldı.`, 'err');
-            if (!this._dropWarned && +p[2] >= 5) { this._dropWarned = true; toast('Bluetooth hattında parazit var; bozuk komutlar yok sayılıyor. Robot yine çalışır ama HM-10 kablolarını/pilleri kontrol etmek iyi olur.', 'warn', 8000); }
-            break;
-          }
           if (p[1] === 'USDIAG') { this._usDiag(p.slice(2).map(Number)); break; }
           this.fwVersion = p.slice(1).join(' ');
           this.log(`Robot yazılımı: ${this.fwVersion}`, 'sys');
-          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.7) toast('Robottaki yazılım eski. firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.7).', 'warn', 10000);
+          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.4) toast('Robottaki yazılım eski. Mesafe sensörü düzeltmesi ve duygu sesleri için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.4).', 'warn', 10000);
           break;
         case 'E':
           if (p[1] === 'BTN') {
@@ -758,7 +742,7 @@
       if (action === 'm1' || action === 'm2') {
         if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
         // ham motor testi: yön/yer değiştirme ayarlarını geçici olarak kapat
-        const keep = (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0) | (S.get('noSonar') ? 64 : 0);
+        const keep = (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0);
         this.send(`K ${keep} 0`, 'K');
         run(action === 'm1' ? 170 : 0, action === 'm1' ? 0 : 170, 900);
         clearTimeout(this._mtRestore);
@@ -838,13 +822,6 @@
 
     /* ======================= ANA DÖNGÜ ======================= */
     _frame(now) {
-      // Döngü her koşulda sürsün: bir hata çıksa bile robot komutları kesilmesin
-      requestAnimationFrame((t) => this._frame(t));
-      try { this._frameBody(now); } catch (e) {
-        if (!this._frameErr) { this._frameErr = true; this.log('Uygulama hatası: ' + (e && e.message), 'err'); console.error(e); }
-      }
-    }
-    _frameBody(now) {
       const dt = Math.min(0.1, (now - this._last) / 1000);
       this._last = now;
       this._pollGamepad();
@@ -894,11 +871,12 @@
           this._sendDrive(this.out.l, this.out.r);
         }
       }
-      try { this.pet.tick(dt, now); } catch (e) { if (!this._petErr) { this._petErr = true; this.log('Karakter hatası: ' + e.message, 'err'); } }
+      this.pet.tick(dt, now);
       this.map.draw();
       this.radar.heading = this.displayPose.th;
       this.radar.wheels = { l: this.connected ? this.tele.l : 0, r: this.connected ? this.tele.r : 0 };
       this.radar.draw();
+      requestAnimationFrame((t) => this._frame(t));
     }
     _ping() {
       if (!this.connected || this.scanning) return;
@@ -969,7 +947,7 @@
       S.on('change', (k) => {
         $$('[data-setting]').forEach((el) => { if (el.dataset.setting === k || k === '*') this._syncSettingEl(el); });
         if (k === 'driveSpeed' || k === '*') { $('#speed').value = S.get('driveSpeed'); $('#speedVal').textContent = S.get('driveSpeed'); }
-        if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'sonarOnServo', 'trim', 'noSonar', '*'].includes(k)) this.sendConfig();
+        if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'sonarOnServo', 'trim', '*'].includes(k)) this.sendConfig();
         if (k === 'sonarOnServo' || k === '*') this._renderSensorMode();
         if (k === 'noSonar' || k === '*') this._renderUsInfo();
         if ((k === 'telemetryMs' || k === '*') && this.connected) this.send(`T ${S.get('telemetryMs')}`);

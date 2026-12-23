@@ -8,12 +8,6 @@
   const rnd = (a, b) => a + Math.random() * (b - a);
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
   const STORE = 'mebkit.pet.v1';
-  // Yuvarlak köşeli dikdörtgen (eski Android WebView'lerde ctx.roundRect yok)
-  const rrect = (g, x, y, w, h, r) => {
-    r = Math.max(0, Math.min(r, w / 2, h / 2));
-    g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
-    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
-  };
 
   // Ses parçaları [başlangıç Hz, bitiş Hz, ms] — robot yazılımındaki SND tablosuyla aynı sırada
   const SOUNDS = [
@@ -366,8 +360,7 @@
       // sürerken engele yaklaşınca tepki
       if (S.get('petReact') && app.brakeActive && !this._prevBrake && !this.gesture) this.emote('scared', { move: false, say: false });
       this._prevBrake = app.brakeActive;
-      const sh = this.canvas && this.canvas.closest('.sheet');
-      if (sh && sh.classList.contains('open')) this._draw(dt, now);   // yalnızca panel açıkken çiz
+      if (this.canvas && this.canvas.offsetParent) this._draw(dt, now);
       if ((this._statT = (this._statT || 0) + dt) > 0.5) { this._statT = 0; this._renderStats(); }
     }
     _moodFace() {
@@ -430,7 +423,7 @@
       const bg = '#060607';
       g.clearRect(0, 0, W, H);
       g.fillStyle = bg;
-      g.beginPath(); rrect(g, 0, 0, W, H, 22); g.fill();
+      g.beginPath(); g.roundRect(0, 0, W, H, 22); g.fill();
       const col = `rgb(${p.col.map((v) => v | 0).join(',')})`;
       const ew0 = Math.min(W * 0.2, H * 0.42), eh0 = H * 0.44;
       const gap = ew0 * 0.55;
@@ -474,7 +467,7 @@
           g.lineWidth = 5; g.lineCap = 'round';
           g.beginPath(); g.moveTo(x - ew / 2, cy); g.quadraticCurveTo(x, cy + (p.closed > 0.5 ? 9 : 2), x + ew / 2, cy); g.stroke();
         } else {
-          g.beginPath(); rrect(g, x - ew / 2, top, ew, eh, Math.min(ew, eh) * 0.32); g.fill();
+          g.beginPath(); g.roundRect(x - ew / 2, top, ew, eh, Math.min(ew, eh) * 0.32); g.fill();
         }
         g.restore();
         // yanaklar

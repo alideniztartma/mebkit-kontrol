@@ -12,12 +12,6 @@
       this.rxBuf = '';
       this.stats = { tx: 0, rx: 0, txBytes: 0, rxBytes: 0 };
       this.manualClose = false;
-      this.framed = true;     // robot yazılımı 1.6+: #komut*sağlama
-    }
-    static frame(line) {
-      let x = 0;
-      for (let i = 0; i < line.length; i++) x ^= line.charCodeAt(i) & 255;
-      return '\n#' + line + '*' + x.toString(16).toUpperCase().padStart(2, '0') + '\n';
     }
     /* key verilirse kuyrukta aynı anahtarlı eski komutun yerine geçer (ör. motor komutları) */
     send(line, key) {
@@ -36,7 +30,7 @@
       try {
         while (this.queue.length && this.connected) {
           const q = this.queue.shift();
-          const s = this.framed ? Link.frame(q.line) : q.line + '\n';
+          const s = q.line + '\n';
           await this._write(s);
           this.stats.tx++;
           this.stats.txBytes += s.length;
@@ -306,9 +300,7 @@
     }
     async _write(s) {
       const lat = MK.Settings.get('simLatency');
-      let line = s.trim();
-      const m = line.match(/#([^*]*)(?:\*[0-9A-F]{2})?$/i);
-      if (m) line = m[1];
+      const line = s.trim();
       setTimeout(() => this.sim.receive(line), lat * (0.7 + Math.random() * 0.6));
       await MK.sleep(2);
     }
