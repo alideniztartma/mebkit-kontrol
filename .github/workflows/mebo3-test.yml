@@ -1,0 +1,67 @@
+name: Mebo 3 clean-room test build
+on:
+  push:
+    branches: [moon/mebo-3-clean-test]
+    paths: ['mebo3/**', '.github/workflows/mebo3-test.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Android 35 SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Mebo 3 APK
+        run: gradle -p mebo3/android assembleDebug --no-daemon
+      - name: APK dosyası
+        run: cp mebo3/android/app/build/outputs/apk/debug/app-debug.apk Mebo-3.0-TEST.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mebo-3.0-TEST
+          path: Mebo-3.0-TEST.apk
+          retention-days: 14
+      - name: Tek pakette kolay kurulum
+        run: |
+          mkdir -p Mebo-3.0-Kurulum
+          cp Mebo-3.0-TEST.apk Mebo-3.0-Kurulum/
+          cp -r mebo3/firmware/mebo3_robot Mebo-3.0-Kurulum/
+          cp mebo3/firmware/mebo3_robot.hex Mebo-3.0-Kurulum/
+          cp -r mebo3/web Mebo-3.0-Kurulum/
+          cp mebo3/README.md mebo3/Baslat.bat mebo3/baslat.sh Mebo-3.0-Kurulum/
+          mkdir -p Mebo-3.0-Kurulum/firmware
+          mv Mebo-3.0-Kurulum/mebo3_robot Mebo-3.0-Kurulum/mebo3_robot.hex Mebo-3.0-Kurulum/firmware/
+          zip -qr Mebo-3.0-Kurulum.zip Mebo-3.0-Kurulum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mebo-3.0-Kurulum
+          path: Mebo-3.0-Kurulum.zip
+          retention-days: 14
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Firmware host regresyonları
+        run: |
+          g++ -std=c++17 -Wall -Wextra -I mebo3/firmware/tests mebo3/firmware/tests/protocol_test.cpp -o /tmp/mebo-test
+          /tmp/mebo-test
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Browser test environment
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium --with-deps
+      - name: Mobil ve BLE köprüsü regresyonları
+        run: python mebo3/web/smoke.py
