@@ -21,11 +21,11 @@
       this.app = app;
       this.pet = pet;
       this.listening = false;
-      this.task = null;
+      this.task = null; this.listenEpoch=0;
       setInterval(() => this._taskLoop(), 40);
     }
     supported() {
-      return !!(N() || window.SpeechRecognition || window.webkitSpeechRecognition);
+      return !!(N()&&N().OfflineSpeech || window.SpeechRecognition || window.webkitSpeechRecognition);
     }
 
     /* ---------------- Konuşma ---------------- */
@@ -53,44 +53,38 @@
     }
 
     /* ---------------- Dinleme ---------------- */
+    cancelListen(){this.listenEpoch++;if(this.rec)try{this.rec.abort()}catch(_){}this.rec=null;const nat=N();if(nat&&nat.OfflineSpeech)nat.OfflineSpeech.cancel().catch(()=>{})}
     async listen() {
-      if (this.listening) return;
-      const nat = N();
-      $$('.mic').forEach((b) => b.classList.add('on'));
-      this.listening = true;
-      try {
-        let matches = [];
-        if (nat && nat.SpeechRecognition) {
-          const SR = nat.SpeechRecognition;
-          const av = await SR.available();
-          if (!av.available) throw new Error('Telefonda konuşma tanıma yok (Google uygulamasını kur/güncelle).');
-          const perm = await SR.requestPermissions();
-          if (perm && perm.speechRecognition && perm.speechRecognition !== 'granted') throw new Error('Mikrofon izni verilmedi.');
-          const r = await SR.start({ language: 'tr-TR', maxResults: 5, partialResults: false, popup: false, prompt: `${this.pet.name} dinliyor…` });
-          matches = (r && r.matches) || [];
-        } else {
-          const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if (!Rec) throw new Error('Bu tarayıcıda konuşma tanıma yok. Android uygulamasını ya da Chrome’u kullan.');
-          matches = await new Promise((res, rej) => {
-            const r = new Rec();
-            r.lang = 'tr-TR'; r.maxAlternatives = 5; r.interimResults = false;
-            let got = [];
-            r.onresult = (e) => { got = [...e.results[0]].map((a) => a.transcript); };
-            r.onerror = (e) => rej(new Error(e.error === 'not-allowed' ? 'Mikrofon izni verilmedi.' : e.error === 'no-speech' ? 'Bir şey duyamadım.' : 'Dinleme hatası: ' + e.error));
-            r.onend = () => res(got);
-            r.start();
-          });
+      if(this.listening)return;
+      const token=++this.listenEpoch,nat=N();
+      $$('.mic').forEach(b=>b.classList.add('on'));this.listening=true;
+      try{
+        let matches=[];
+        if(nat&&nat.OfflineSpeech){
+          const r=await nat.OfflineSpeech.listen();matches=r&&r.matches||[];
+        }else{
+          const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+          if(!Rec)throw new Error('Bu cihazda çevrimdışı ses tanıma yok; yazılı komutu kullan.');
+          const r=new Rec();if(!('processLocally' in r))throw new Error('Tarayıcı cihaz içi ses tanımayı desteklemiyor. Yazılı komut çevrimdışı çalışır.');
+          r.processLocally=true;r.lang='tr-TR';r.maxAlternatives=1;r.interimResults=false;
+          if(typeof Rec.available==='function'){
+            const status=await Rec.available({langs:['tr-TR'],processLocally:true});
+            if(status==='downloadable'&&typeof Rec.install==='function'){
+              if(!await Rec.install({langs:['tr-TR'],processLocally:true}))throw new Error('Türkçe ses paketi indirilemedi.');
+            }else if(status!=='available')throw new Error('Türkçe çevrimdışı ses paketi hazır değil.');
+          }
+          if(token!==this.listenEpoch||document.hidden)return;
+          this.rec=r;matches=await new Promise((res,rej)=>{
+            let got=[];r.onresult=e=>{got=Array.from(e.results[0]).slice(0,1).map(a=>a.transcript)};
+            r.onerror=e=>rej(new Error('Ses tanınamadı: '+e.error));r.onend=()=>res(got);r.start()
+          });this.rec=null;
         }
-        this.listening = false;
-        if (!matches.length) { this.pet.emote('curious', { move: false }); this.say('Bir şey duyamadım.'); return; }
-        this.handle(matches);
-      } catch (e) {
-        this.listening = false;
-        toast(e.message || String(e), 'warn', 5000);
-      } finally {
-        this.listening = false;
-        $$('.mic').forEach((b) => b.classList.remove('on'));
-      }
+        if(token!==this.listenEpoch||document.hidden)return;
+        if(!matches.length){this.say('Bir şey duyamadım.');return}
+        // Yalnız ilk aday çalışır; belirsiz alternatifler fiziksel hareket başlatmasın.
+        this.handle([matches[0]]);
+      }catch(e){if(token===this.listenEpoch)toast(e.message||String(e),'warn',5000)}
+      finally{this.rec=null;this.listening=false;$$('.mic').forEach(b=>b.classList.remove('on'))}
     }
 
     /* ---------------- Anlama ---------------- */
@@ -115,11 +109,14 @@
     _need(motion = true) {
       const a = this.app;
       if (!a.connected) { this.say('Önce bana bağlanman lazım.'); return false; }
+      if(motion&&!a._canAuto(true))return false;
       if (motion) { a._stopAutomation(); this.pet.stopAll(); if (a.mode !== 0) a.setMode(0); }
       return true;
     }
     _intent(t, raw) {
       const a = this.app, p = this.pet, has = (re) => re.test(t);
+      // Olumsuz veya durma komutları hiçbir hareketi başlatmaz.
+      if(has(/ (dur|durdur|stop|kıpırdama|yeter|gitme|dönme|yürüme|gelme|takip etme|dans etme|hareket etme) /)){a.emergencyStop();this.task=null;p.emote('yes',{move:false,say:false});this.say('Durdum.');return true}
       // isim / tanışma
       let m;
       if ((m = t.match(/ benim adım (\S+)/)) || (m = t.match(/ ben (\S+) (?:im|ım|um|üm|yim|yım|yum|yüm) /))) {
@@ -180,10 +177,10 @@
       // hareket
       if (has(/ (arkanı dön|geri dön|ters dön) /)) { if (this._need()) this.turn(180); return true; }
       if (has(/ (etrafında dön|tur at|fırıl) /)) { if (this._need()) this.turn(360 * (this._num(t, 1) || 1)); return true; }
-      if (has(/ (sağa|sağ |sağı)/)) { if (this._need()) this.turn(-this._num(t, 90)); return true; }
-      if (has(/ (sola|sol |solu)/)) { if (this._need()) this.turn(this._num(t, 90)); return true; }
-      if (has(/ (geri|arkaya)/)) { if (this._need()) this.move(-this._dist(t, 30)); return true; }
-      if (has(/ (ileri|öne |düz|gel|yürü|git) /)) { if (this._need()) this.move(this._dist(t, 50)); return true; }
+      if (has(/ sağa (?:.* )?dön /)) { if (this._need()) this.turn(-this._num(t, 90)); return true; }
+      if (has(/ sola (?:.* )?dön /)) { if (this._need()) this.turn(this._num(t, 90)); return true; }
+      if (has(/ (geri|arkaya) (?:.* )?(git|gel|yürü) /)) { if (this._need()) this.move(-this._dist(t, 30)); return true; }
+      if (has(/ (ileri|öne|düz) (?:.* )?(git|gel|yürü) /)) { if (this._need()) this.move(this._dist(t, 50)); return true; }
       return false;
     }
     _dist(t, def) {
@@ -231,10 +228,10 @@
         [587, 220], [659, 220], [523, 220], [392, 220], [523, 660]];
       p.setFace('excited', song.reduce((s, n) => s + n[1] + 30, 0) + 500);
       p.bubble('♪ ♫ ♪', 3500);
-      let at = 0;
+      let at = 0;const epoch=a._motionEpoch;
       for (const [f, ms] of song) {
         setTimeout(() => {
-          if (a.connected && !a.isSim) a.send(`B ${f} ${ms}`);
+          if (a.connected && !a.isSim && epoch===a._motionEpoch) a.send(`B ${f} ${ms}`);
           if (S.get('petPhone') || a.isSim || !a.connected) a._beepAudio && a._beepAudio(f, ms, 0.2);
         }, at);
         at += ms + 30;

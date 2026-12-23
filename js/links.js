@@ -16,10 +16,16 @@
     /* key verilirse kuyrukta aynı anahtarlı eski komutun yerine geçer (ör. motor komutları) */
     send(line, key) {
       if (!this.connected) return false;
+      // DUR her şeyden öncelikli; bekleyen eski motor/otonom komutları geri dönmez.
+      if (String(line).trim() === 'S') {
+        this.queue = [{line:'S',key:'S'}];
+        this._pump(); return true;
+      }
       if (key) {
         const q = this.queue.find((x) => x.key === key);
         if (q) { q.line = line; return true; }
       }
+      if (this.queue.length >= 24) return false;
       this.queue.push({ line, key });
       this._pump();
       return true;
@@ -41,6 +47,7 @@
         this.emit('error', e);
       } finally {
         this.busy = false;
+        if(this.connected && this.queue.length) this._pump();
       }
     }
     _onText(txt) {
@@ -58,7 +65,7 @@
       if (this._closeEmitted) return;
       this._closeEmitted = true;
       this.connected = false;
-      this.queue = [];
+      this.queue = []; this.rxBuf = '';
       this.emit('close');
     }
   }
@@ -81,7 +88,7 @@
   function pickUart(services) {
     const norm = (u) => String(u).toLowerCase();
     const list = services
-      .filter((sv) => !SKIP_SERVICES.includes(norm(sv.uuid)))
+      .filter((sv) => UART_SERVICES.includes(norm(sv.uuid)))
       .sort((a, b) => {
         const ia = UART_SERVICES.indexOf(norm(a.uuid)), ib = UART_SERVICES.indexOf(norm(b.uuid));
         return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
@@ -134,7 +141,9 @@
       this.uartInfo = `${shortU(u.svc)} · ${shortU(u.notify)}${u.write !== u.notify ? ' / ' + shortU(u.write) : ''}`;
       this.chr = u.writeChr.ref;
       this.nchr = u.notifyChr.ref;
-      this.nchr.addEventListener('characteristicvaluechanged', (e) => this._onText(this.dec.decode(e.target.value, { stream: true })));
+      if(this._notifyChr && this._notifyFn) this._notifyChr.removeEventListener('characteristicvaluechanged',this._notifyFn);
+      this._notifyChr=this.nchr; this._notifyFn=e=>this._onText(this.dec.decode(e.target.value,{stream:true}));
+      this.nchr.addEventListener('characteristicvaluechanged',this._notifyFn);
       await this.nchr.startNotifications();
       this.connected = true;
       this._closeEmitted = false;
@@ -153,7 +162,7 @@
     _onGattDisconnect() {
       if (this.manualClose || !this.connected) { this._closed(); return; }
       this.connected = false;
-      this.queue = [];
+      this.queue = []; this.rxBuf = '';
       this.emit('lost');
       this._reconnect();
     }
@@ -161,7 +170,8 @@
       for (let i = 1; i <= 5 && !this.manualClose; i++) {
         this.emit('reconnecting', i);
         await MK.sleep(800 * i);
-        try { await this._open(); return; } catch (e) { /* tekrar dene */ }
+        if(this.manualClose) break;
+        try { await this._open(); if(this.manualClose) await this.disconnect(); return; } catch (e) { /* tekrar dene */ }
       }
       this._closed();
     }
@@ -218,7 +228,7 @@
     _onGattDisconnect() {
       if (this.manualClose || !this.connected) { this._closed(); return; }
       this.connected = false;
-      this.queue = [];
+      this.queue = []; this.rxBuf = '';
       this.emit('lost');
       this._reconnect();
     }
@@ -226,7 +236,8 @@
       for (let i = 1; i <= 5 && !this.manualClose; i++) {
         this.emit('reconnecting', i);
         await MK.sleep(800 * i);
-        try { await this._open(); return; } catch (e) { /* tekrar dene */ }
+        if(this.manualClose) break;
+        try { await this._open(); if(this.manualClose) await this.disconnect(); return; } catch (e) { /* tekrar dene */ }
       }
       this._closed();
     }
@@ -301,8 +312,9 @@
     async _write(s) {
       const lat = MK.Settings.get('simLatency');
       const line = s.trim();
-      setTimeout(() => this.sim.receive(line), lat * (0.7 + Math.random() * 0.6));
-      await MK.sleep(2);
+      // BLE sıralı yazma ve bağlantı iptalini simüle et; eski gecikmiş motor mesajı yeni oturuma taşınmaz.
+      await MK.sleep(lat*(.7+Math.random()*.6));
+      if(this.connected)this.sim.receive(line);
     }
     async disconnect() {
       this.manualClose = true;

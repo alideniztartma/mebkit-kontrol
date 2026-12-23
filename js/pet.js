@@ -7,6 +7,8 @@
   const $ = (s) => document.querySelector(s);
   const rnd = (a, b) => a + Math.random() * (b - a);
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  // Android eski WebView sürümlerinde canvas.roundRect bulunmayabilir.
+  function rounded(c,x,y,w,h,r){r=Math.max(0,Math.min(r,w/2,h/2));c.moveTo(x+r,y);c.lineTo(x+w-r,y);c.quadraticCurveTo(x+w,y,x+w,y+r);c.lineTo(x+w,y+h-r);c.quadraticCurveTo(x+w,y+h,x+w-r,y+h);c.lineTo(x+r,y+h);c.quadraticCurveTo(x,y+h,x,y+h-r);c.lineTo(x,y+r);c.quadraticCurveTo(x,y,x+r,y);c.closePath()}
   const STORE = 'mebkit.pet.v1';
 
   // Ses parçaları [başlangıç Hz, bitiş Hz, ms] — robot yazılımındaki SND tablosuyla aynı sırada
@@ -71,7 +73,7 @@
   };
 
   // Yüz ifadeleri (yumuşak geçişle karışır)
-  const ACC = [212, 255, 58], BLUE = [120, 200, 255], RED = [255, 96, 96], PINK = [255, 122, 182];
+  const ACC = [212, 255, 142], BLUE = [120, 200, 255], RED = [255, 96, 96], PINK = [255, 122, 182];
   const BASE = { h: 1, w: 1, top: 0, slope: 0, bot: 0, mouth: 0.12, o: 0, heart: 0, asym: 0, shake: 0, blush: 0, closed: 0, bounce: 0, col: ACC };
   const FACES = {
     neutral: {},
@@ -420,10 +422,14 @@
         if (this.blink.t > 0.16) { this.blink.t = -1; this.blink.next = now + rnd(2200, 6000) * (Math.random() < 0.15 ? 0.1 : 1); }
       } else if (now > this.blink.next) this.blink.t = 0;
 
-      const bg = '#060607';
+      const bg = g.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#182725'); bg.addColorStop(.48, '#101918'); bg.addColorStop(1, '#0b1113');
       g.clearRect(0, 0, W, H);
       g.fillStyle = bg;
-      g.beginPath(); g.roundRect(0, 0, W, H, 22); g.fill();
+      g.beginPath(); rounded(g,0, 0, W, H, 22); g.fill();
+      // Visor highlights and tiny decorative printed status marks.
+      g.strokeStyle = 'rgba(219,255,221,.13)'; g.lineWidth = 1; g.beginPath(); rounded(g,7, 7, W - 14, H - 14, 17); g.stroke();
+      g.fillStyle = '#d4ff8e'; g.globalAlpha = .5; g.beginPath(); g.arc(18, 18, 2.5, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
       const col = `rgb(${p.col.map((v) => v | 0).join(',')})`;
       const ew0 = Math.min(W * 0.2, H * 0.42), eh0 = H * 0.44;
       const gap = ew0 * 0.55;
@@ -453,8 +459,10 @@
             g.clip('evenodd');
           }
         }
-        g.shadowColor = col; g.shadowBlur = 18;
-        g.fillStyle = col; g.strokeStyle = col;
+        g.shadowColor = col; g.shadowBlur = 12;
+        const eyeLight = g.createLinearGradient(0, top, 0, top + Math.max(eh, 1));
+        eyeLight.addColorStop(0, 'rgba(255,255,255,.98)'); eyeLight.addColorStop(.28, col); eyeLight.addColorStop(1, col);
+        g.fillStyle = eyeLight; g.strokeStyle = col;
         if (p.heart > 0.5) {
           const sz = ew * 0.55 * (1 + Math.sin(this._t * 8) * 0.06);
           g.beginPath();
@@ -467,7 +475,7 @@
           g.lineWidth = 5; g.lineCap = 'round';
           g.beginPath(); g.moveTo(x - ew / 2, cy); g.quadraticCurveTo(x, cy + (p.closed > 0.5 ? 9 : 2), x + ew / 2, cy); g.stroke();
         } else {
-          g.beginPath(); g.roundRect(x - ew / 2, top, ew, eh, Math.min(ew, eh) * 0.32); g.fill();
+          g.beginPath(); rounded(g,x - ew / 2, top, ew, eh, Math.min(ew, eh) * 0.32); g.fill();
         }
         g.restore();
         // yanaklar

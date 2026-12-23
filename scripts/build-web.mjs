@@ -1,11 +1,11 @@
 // Web dosyalarını www/ klasörüne kopyalar, yerel BLE köprüsünü paketler.
 import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { build } from 'esbuild';
+import { build, transformSync } from 'esbuild';
 
 rmSync('www', { recursive: true, force: true });
 mkdirSync('www/js', { recursive: true });
 for (const d of ['css', 'icons']) cpSync(d, `www/${d}`, { recursive: true });
-for (const f of ['js/util.js', 'js/links.js', 'js/sim.js', 'js/grid.js', 'js/map.js', 'js/widgets.js', 'js/pet.js', 'js/voice.js', 'js/app.js']) cpSync(f, `www/${f}`);
+for (const f of ['js/util.js', 'js/links.js', 'js/sim.js', 'js/grid.js', 'js/map.js', 'js/widgets.js', 'js/pet.js', 'js/voice.js', 'js/app.js']) writeFileSync(`www/${f}`, transformSync(readFileSync(f,'utf8'), {target:'chrome80',loader:'js'}).code);
 
 await build({
   entryPoints: ['native/ble-entry.js'],

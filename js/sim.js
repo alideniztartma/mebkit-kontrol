@@ -82,7 +82,7 @@
       this.cfgFlags = 6; this.cfgTrim = 0;
       this.mode = 0; this.modeSpeed = 150;
       this.servo = 90; // fiziksel açı
-      this.lastDist = 0;
+      this.lastDist = 0;this.frontBlocked=false;
       this.teleMs = 100; this.watchdogMs = 700;
       this.lastCmdMs = this.now(); this.lastTeleMs = this.now(); this.lastSonarMs = 0;
       this.accL = 0; this.accR = 0; this.accT = 0; this.lastAccMs = this.now();
@@ -90,7 +90,7 @@
       this.avState = 0; this.avUntil = 0;
       this.busy = false;
       this.cmdQueue = [];
-      setTimeout(() => this.send('I,MEBKIT-SIM,1.0'), 50);
+      setTimeout(() => this.send('I,MEBKIT-SIM,2.0'), 50);
     }
     now() { return performance.now(); }
     attach(fn) {
@@ -99,7 +99,7 @@
     }
     detach() {
       this.out = null;
-      this.setMotors(0, 0);
+      this.mode=0;this.cmdQueue=[];this.setMotors(0, 0);
       clearInterval(this.timer);
       this.timer = null;
     }
@@ -244,7 +244,13 @@
       this.physics(dt);
       if (this.busy) return;
 
-      if (n - this.lastSonarMs >= 60) { this.lastSonarMs = n; this.lastDist = this.measure(); }
+      if(n-this.lastSonarMs>=60){
+        this.lastSonarMs=n;this.lastDist=this.cfgFlags&64?0:this.measure();
+        if(this.cfgFlags&64)this.frontBlocked=false;
+        else if(this.lastDist>0&&this.lastDist<=12)this.frontBlocked=true;
+        else if(this.lastDist>=15)this.frontBlocked=false;
+      }
+      if(n-this.lastCmdMs>=this.watchdogMs){this.mode=0;this.setMotors(0,0)}
       switch (this.mode) {
         case 1: this.runLine(); break;
         case 2: this.runAvoid(); break;
@@ -252,6 +258,7 @@
         default:
           if ((this.curL || this.curR) && n - this.lastCmdMs > this.watchdogMs) this.setMotors(0, 0);
       }
+      if(this.frontBlocked&&this.curL+this.curR>0)this.setMotors(0,0);
       if (this.teleMs && n - this.lastTeleMs >= this.teleMs) {
         this.lastTeleMs = n;
         this.sendTelemetry();
@@ -319,78 +326,38 @@
       else if (R) { this.setMotors(s, 0); this.lastTurn = 1; }
       else if (this.lastTurn < 0) this.setMotors(f((-s * 30) / 100), f((s * 80) / 100));
       else if (this.lastTurn > 0) this.setMotors(f((s * 80) / 100), f((-s * 30) / 100));
-      else this.setMotors(f((s * 60) / 100), f((s * 60) / 100));
+      else this.setMotors(0,0);
     }
-    runAvoid() {
-      const n = this.now();
-      const s = this.modeSpeed;
-      if (this.avState === 0) {
-        if (this.lastDist > 0 && this.lastDist < 25) {
-          this.setMotors(-s, -s);
-          this.avUntil = n + 300;
-          this.avState = 1;
-        } else this.setMotors(s, s);
-      } else if (this.avState === 1) {
-        if (n >= this.avUntil) {
-          this.setMotors(0, 0);
-          if (this.cfgFlags & 32) {
-            this._blocking(async () => {
-              const dl = await this.lookAt(160);
-              const dr = await this.lookAt(20);
-              await this.servoWrite(this.physAngle(90));
-              const dir = dl >= dr ? 1 : -1;
-              this.setMotors(-dir * s, dir * s);
-              this.avStart = this.now();
-              this.avUntil = this.now() + 350 + Math.random() * 250;
-              this.avState = 2;
-            });
-          } else {
-            const dir = Math.random() < 0.5 ? 1 : -1;
-            this.setMotors(-dir * s, dir * s);
-            this.avStart = n;
-            this.avState = 2;
-          }
-        }
-      } else if (this.cfgFlags & 32) { if (n >= this.avUntil) this.avState = 0; }
-      else {
-        const clear = this.lastDist === 0 || this.lastDist > 40;
-        if ((n - this.avStart > 250 && clear) || n - this.avStart > 2000) this.avState = 0;
+    runAvoid(){
+      const n=this.now(),s=this.modeSpeed;
+      if(!this.lastDist){this.setMotors(0,0);this.avState=0;return}
+      if(this.avState===0){if(this.lastDist<25){this.avState=2;this.avStart=n;const d=Math.random()<.5?1:-1;this.setMotors(-d*s,d*s)}else this.setMotors(s,s)}
+      else if(n-this.avStart>=1800||(n-this.avStart>=250&&this.lastDist>40)){this.setMotors(0,0);this.avState=0}
+    }
+    runFollow(){const d=this.lastDist;let v=d>22&&d<=80?clamp((d-20)*8,70,this.modeSpeed):0;this.setMotors(v,v)}
+    handle(s){
+      const m=String(s).trim().match(/^([A-Z])(?: +-?\d+)*$/);if(!m)return;
+      const cmd=m[1],a=String(s).trim().split(/ +/).slice(1).map(Number),n=a.length;
+      const safe=(x,lo,hi)=>Number.isInteger(x)&&x>=lo&&x<=hi,halt=()=>{this.mode=0;this.setMotors(0,0)};
+      switch(cmd){
+        case 'M':if(n===2&&a.every(x=>safe(x,-255,255))){this.mode=0;this.lastCmdMs=this.now();this.setMotors(...(this.frontBlocked&&a[0]+a[1]>0?[0,0]:a))}break;
+        case 'S':if(!n)halt();break;
+        case 'V':break;
+        case 'U':if(!n)this.send('U,'+this.lastDist);break;
+        case 'C':if(n===3){halt();this.send('C,90,'+this.lastDist);this.send('C,E')}break;
+        case 'B':if((n===1||n===2)&&safe(a[0],0,6000)&&(!a[1]||safe(a[1],0,5000))){const f=a[0]||2800,ms=a[1]||150;this.beep={f,until:this.now()+ms};MK.Sim.onBeep&&MK.Sim.onBeep(f,ms)}break;
+        case 'A':if((n===1||n===2)&&safe(a[0],0,3)&&(n===1||safe(a[1],60,255))){this.lastCmdMs=this.now();this.setMode(a[0],a[1]||this.modeSpeed)}break;
+        case 'T':if(n===1&&safe(a[0],0,1000))this.teleMs=a[0]?Math.max(100,a[0]):0;break;
+        case 'W':if(n===1&&safe(a[0],200,5000))this.watchdogMs=a[0];break;
+        case 'K':if(n===2&&safe(a[0],0,127)&&safe(a[1],-40,40)){halt();this.cfgFlags=a[0]&87;this.cfgTrim=a[1];this.applyMotors()}break;
+        case 'P':if(n===1&&safe(a[0],0,1000000)){if(this.mode!==0)this.lastCmdMs=this.now();this.send('P,'+a[0])}break;
+        case 'I':if(!n){halt();this.send('I,MEBKIT-SIM,2.0');this.send('I,US,8,7')}break;
+        case 'D':if(!n){halt();this.send('I,US,8,7')}break;
+        case 'Q':if(!n){halt();this.send('I,USDIAG,0,0,'+Math.round(this.lastDist*58)+',0')}break;
+        case 'Y':break;
       }
     }
-    runFollow() {
-      const d = this.lastDist;
-      if (d === 0 || d > 80) { this.setMotors(0, 0); return; }
-      const err = d - 20;
-      let v = clamp(err * 8, -this.modeSpeed, this.modeSpeed);
-      if (Math.abs(err) < 3) v = 0;
-      else if (v > 0 && v < 70) v = 70;
-      else if (v < 0 && v > -70) v = -70;
-      this.setMotors(v, v);
-    }
-    handle(s) {
-      const cmd = (s[0] || '').toUpperCase();
-      const a = (s.slice(1).match(/-?\d+/g) || []).map(Number);
-      const n = a.length;
-      this.lastCmdMs = this.now();
-      switch (cmd) {
-        case 'M': this.mode = 0; this.setMotors(a[0] || 0, a[1] || 0); break;
-        case 'S': this.mode = 0; this.setMotors(0, 0); break;
-        case 'V': this._blocking(() => this.servoWrite(this.physAngle(a[0] || 0))); break;
-        case 'U': this.send(`U,${this.measure()}`); break;
-        case 'C': this._blocking(() => this.doScan(n > 0 ? a[0] : 0, n > 1 ? a[1] : 180, n > 2 ? a[2] : 15)); break;
-        case 'B': { const f = a[0] > 0 ? a[0] : 2800; this.beep = { f, until: this.now() + (a[1] || 150) }; MK.Sim.onBeep && MK.Sim.onBeep(f, a[1] || 150); break; }
-        case 'A': this.setMode(a[0] || 0, n > 1 ? a[1] : this.modeSpeed); break;
-        case 'T': this.teleMs = a[0] || 0; break;
-        case 'W': this.watchdogMs = Math.max(200, a[0] || 700); break;
-        case 'K': this.cfgFlags = a[0] || 0; this.cfgTrim = clamp(a[1] || 0, -40, 40); this.applyMotors(); break;
-        case 'P': this.send(`P,${a[0] || 0}`); break;
-        case 'I': this.send('I,MEBKIT-SIM,1.4'); this.send('I,US,8,7'); break;
-        case 'D': this.setMotors(0, 0); this.send('I,US,8,7'); break;
-        case 'Y': break;   // duygu sesi: telefondan çalınır
-        case 'Q': this.setMotors(0, 0); this.send(`I,USDIAG,0,0,${Math.round((this.measure() || 0) * 58)},0`); break;
-        default: this.send('E,CMD');
-      }
-    }
+
   }
 
   MK.Sim = Sim;

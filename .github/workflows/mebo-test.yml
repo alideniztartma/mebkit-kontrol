@@ -1,0 +1,45 @@
+name: Mebo 2.0 test build
+on:
+  push:
+    branches: ["moon/mebo-2-0-test"]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Paketleri kur
+        run: npm ci
+      - name: Web ve Android kaynaklarını hazırla
+        run: npm run build:web && npx cap sync android
+      - name: Ayrı TEST paketi derle
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon -PmeboTest
+      - name: APK dosyası
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Mebo-2.0-TEST.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mebo-2.0-TEST
+          path: Mebo-2.0-TEST.apk
+          retention-days: 14
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Firmware protokol güvenliği
+        run: g++ -std=c++17 -Ifirmware/tests firmware/tests/firmware_test.cpp -o /tmp/fw-test && /tmp/fw-test
+      - uses: actions/setup-python@v5
+      - name: Tarayıcı regresyonu
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          python tests/browser_smoke.py

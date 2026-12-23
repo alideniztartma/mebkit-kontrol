@@ -12,6 +12,13 @@ window.MK = window.MK || {};
     while (a < -Math.PI) a += 2 * Math.PI;
     return a;
   };
+  // Çok eski Android WebView: ResizeObserver yoksa boyut değişimini izleyen küçük yedek.
+  if(typeof window.ResizeObserver==='undefined')window.ResizeObserver=class {
+    constructor(cb){this.cb=cb;this.targets=new Map();this.timer=null}
+    observe(el){if(!el)return;this.targets.set(el,'');if(this.timer==null)this.timer=setInterval(()=>{let changed=false;for(const [n,old] of this.targets){const v=n.clientWidth+':'+n.clientHeight;if(v!==old){this.targets.set(n,v);changed=true}}if(changed)this.cb()},180)}
+    disconnect(){clearInterval(this.timer);this.timer=null;this.targets.clear()}
+    unobserve(el){this.targets.delete(el);if(!this.targets.size)this.disconnect()}
+  };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const gauss = () => {
     let u = 0, v = 0;
@@ -50,14 +57,14 @@ window.MK = window.MK || {};
     { group: 'Odometri / Kalibrasyon', key: 'wheelBase', label: 'Tekerlekler arası mesafe (cm)', type: 'num', min: 5, max: 40, step: 0.1, def: 14.5 },
     { group: 'Odometri / Kalibrasyon', key: 'turnFactor', label: 'Dönüş düzeltme katsayısı', type: 'num', min: 0.2, max: 3, step: 0.01, def: 1 },
 
-    { group: 'Sensörler', key: 'noSonar', label: 'Mesafe sensörünü kullanma (sensörsüz mod: harita robotun gittiği yoldan çizilir)', type: 'bool', def: false },
-    { group: 'Sensörler', key: 'sonarOnServo', label: 'Mesafe sensörü servo üzerinde (standart MEBKİT’te servo yok; sadece sonradan servo eklediysen aç)', type: 'bool', def: false },
-    { group: 'Sensörler', key: 'servoInvert', label: 'Servo ters takılı (0° = sol)', type: 'bool', def: false },
+    { group: 'Sensörler', key: 'noSonar', label: 'Mesafe sensörünü kapat (yalnız manuel/çizgi; düşük hız)', type: 'bool', def: false },
+
+
     { group: 'Sensörler', key: 'lineInvert', label: 'Çizgi sensörü mantığını ters çevir', type: 'bool', def: false },
     { group: 'Sensörler', key: 'sensorOffset', label: 'Ultrasonik sensörün merkeze uzaklığı (cm)', type: 'num', min: 0, max: 30, step: 0.5, def: 16 },
     { group: 'Sensörler', key: 'usMaxRange', label: 'Haritaya işlenecek en uzak ölçüm (cm)', type: 'num', min: 40, max: 400, step: 10, def: 220 },
-    { group: 'Sensörler', key: 'noEchoFree', label: 'Yankı gelmezse boş sayılacak mesafe (cm)', type: 'num', min: 0, max: 300, step: 10, def: 100 },
-    { group: 'Sensörler', key: 'telemetryMs', label: 'Telemetri periyodu (ms)', type: 'num', min: 50, max: 1000, step: 10, def: 100 },
+    { group: 'Sensörler', key: 'noEchoFree', label: 'Yankı yokken boş kabul edilen uzaklık (yalnız simülasyon, cm)', type: 'num', min: 0, max: 300, step: 10, def: 0 },
+    { group: 'Sensörler', key: 'telemetryMs', label: 'Telemetri periyodu (ms)', type: 'num', min: 80, max: 400, step: 10, def: 150 },
 
     { group: 'Harita / Navigasyon', key: 'cellSize', label: 'Harita hücre boyutu (cm) — değişince harita sıfırlanır', type: 'num', min: 2, max: 20, step: 1, def: 5 },
     { group: 'Harita / Navigasyon', key: 'robotRadius', label: 'Robot yarıçapı (engel güvenlik payı, cm)', type: 'num', min: 5, max: 40, step: 1, def: 17 },
@@ -74,7 +81,7 @@ window.MK = window.MK || {};
     { group: 'Korna', key: 'hornPhone', label: 'Korna telefondan da çalsın', type: 'bool', def: true },
     { group: 'Bağlantı', key: 'bleAllDevices', label: 'Bluetooth aramasında tüm cihazları göster', type: 'bool', def: false },
     { group: 'Bağlantı', key: 'serialBaud', label: 'USB / COM port hızı (baud)', type: 'num', min: 1200, max: 115200, step: 1, def: 9600 },
-    { group: 'Bağlantı', key: 'watchdogMs', label: 'Bağlantı koparsa robotun duracağı süre (ms)', type: 'num', min: 200, max: 5000, step: 50, def: 700 },
+    { group: 'Bağlantı', key: 'watchdogMs', label: 'Bağlantı koparsa robotun duracağı süre (ms)', type: 'num', min: 700, max: 1500, step: 50, def: 700 },
 
     { group: 'Simülatör', key: 'simNoise', label: 'Gerçekçi hata (motor farkı, kayma, sensör gürültüsü)', type: 'bool', def: true },
     { group: 'Simülatör', key: 'simShowTruth', label: 'Gerçek dünyayı ve gerçek konumu göster', type: 'bool', def: true },
@@ -85,11 +92,16 @@ window.MK = window.MK || {};
   const Settings = new Emitter();
   Settings.schema = SCHEMA;
   Settings.values = {};
-  Settings.defaults = () => Object.fromEntries(SCHEMA.map((s) => [s.key, s.def]));
+  Settings.defaults = () => SCHEMA.reduce((o,s)=>{o[s.key]=s.def;return o},{});
   Settings.load = function () {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch (e) { saved = {}; }
     this.values = Object.assign(this.defaults(), saved);
+    // Bozuk/eski ayarlar fiziksel motora tehlikeli değer göndermesin.
+    for(const x of SCHEMA){const v=this.values[x.key];
+       if(x.type==='bool')this.values[x.key]=typeof v==='boolean'?v:x.def;
+       else if(x.type==='num'||x.type==='range')this.values[x.key]=typeof v==='number'&&Number.isFinite(v)?clamp(v,x.min,x.max):x.def}
+    this.values.sonarOnServo=false;this.values.servoInvert=false;
     // v2: MEBKİT bağlantı şemasında sağ motor ters döner -> varsayılan olarak düzelt
     if (!(this.values._v >= 2)) { this.values.invertM2 = true; this.values._v = 2; this.save(); }
     if (!(this.values._v >= 3)) { this.values.swapMotors = true; this.values.sonarOnServo = false;

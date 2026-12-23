@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>MEBKİT Kontrol</title>
   <meta name="description" content="MEBKİT Mobil Robot Platformu için Bluetooth kontrol, haritalama ve navigasyon uygulaması">
-  <meta name="theme-color" content="#0c0c0e">
+  <meta name="theme-color" content="#101417">
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -17,6 +17,7 @@
 
     <!-- Üst bilgi çubuğu -->
     <header class="hud">
+      <div class="brand" aria-label="MEBKİT kontrol"><span class="brand-mark"><i></i><i></i></span><b>mebo<span>.</span></b></div>
       <button class="chip status off" id="connStatus" title="Bağlantı"><span class="dot"></span><span id="connText">Bağlı değil</span></button>
       <div class="chip dist" id="distChip" title="Öndeki engele uzaklık"><b id="distVal">–</b><small>cm</small></div>
       <div class="chip mode hidden" id="modePill">Manuel</div>
@@ -24,7 +25,8 @@
       <div class="chip quiet desk"><small>Gecikme</small><b id="mRtt">–</b></div>
       <div class="chip quiet desk"><small>Veri</small><b id="mRate">–</b></div>
       <button class="ibtn desk" id="btnHelp" title="Klavye kısayolları (?)"><i data-icon="keyboard"></i></button>
-      <button class="ibtn" id="btnSettings" title="Ayarlar"><i data-icon="settings"></i></button>
+      <button class="stop-global" id="btnStop" type="button" title="Acil dur (Boşluk)" aria-label="Robotu acil durdur"><span aria-hidden="true"></span>DUR</button>
+      <button class="ibtn" id="btnSettings" aria-label="Ayarlar" title="Ayarlar"><i data-icon="settings"></i></button>
     </header>
 
     <!-- Görev durumu -->
@@ -45,24 +47,24 @@
 
     <!-- Sürüş -->
     <div class="drive" id="driveLayer">
-      <div class="joy" id="joy"><div class="knob"></div></div>
+      <div class="joy" id="joy" aria-label="Sanal joystick"><span class="joy-arrow n">▲</span><span class="joy-arrow e">▶</span><span class="joy-arrow s">▼</span><span class="joy-arrow w">◀</span><div class="knob"></div></div>
       <div class="speed">
         <span>Hız</span>
-        <input type="range" id="speed" min="60" max="255" step="5">
+        <input type="range" aria-label="Motor hızı" id="speed" min="60" max="255" step="5">
         <b id="speedVal">180</b>
       </div>
       <div class="drive-btns">
         <button class="round mic" id="btnMic" title="Sesli komut (V)"><i data-icon="mic"></i></button>
         <button class="round" id="btnHorn" title="Korna (H)"><i data-icon="horn"></i></button>
-        <button class="round stop" id="btnStop" title="Dur (Boşluk)">DUR</button>
       </div>
     </div>
 
     <!-- Bağlı değilken -->
     <div class="empty" id="mapEmpty">
       <canvas class="hero-bot" id="heroBot"></canvas>
-      <div class="empty-title">Robot bağlı değil</div>
-      <p>MEBKİT robotuna Bluetooth ile bağlan ya da simülatörle dene.</p>
+      <div class="empty-kicker"><span></span> KONTROL MERKEZİ</div>
+      <div class="empty-title">Merhaba, ben Mebo!</div>
+      <p>Robot henüz bağlı değil. Bluetooth ile bağlan veya önce sanal ortamda beni dene.</p>
       <button class="btn primary block" data-act="ble"><i data-icon="bluetooth"></i>Bluetooth ile bağlan</button>
       <button class="btn block" data-act="sim"><i data-icon="sim"></i>Simülatör</button>
     </div>
@@ -83,6 +85,7 @@
       <div class="sheet-head"><input class="pet-name" id="petName" maxlength="14" spellcheck="false" autocomplete="off" aria-label="Robotun adı" title="Adını değiştirmek için dokun"><button class="ibtn" data-sheet-close><i data-icon="x"></i></button></div>
       <div class="sheet-body">
         <div class="pet-face" id="petFaceWrap" title="Dokun: sev"><canvas id="petFace"></canvas><div class="pet-bubble" id="petBubble"></div></div>
+        <p class="face-tip">Sevmek için yüzüme dokun <span>✦</span></p>
         <div class="pet-stats">
           <div><span>Mutluluk</span><div class="pbar"><i id="petHappy"></i></div></div>
           <div><span>Enerji</span><div class="pbar"><i id="petEnergy" class="en"></i></div></div>
@@ -95,6 +98,9 @@
         <div class="label">Duygular</div>
         <div class="emo-grid" id="emoGrid"></div>
         <ul class="voice-log" id="voiceLog"></ul>
+        <div class="label">Yazılı komut</div>
+        <div class="cmd"><input type="text" id="voiceText" maxlength="150" placeholder="Örn. ileri git veya dur" aria-label="Robota yazılı komut" autocomplete="off"><button type="button" class="btn primary" id="voiceSend">Gönder</button></div>
+        <p class="hint">Sesli tanıma, Türkçe cihaz paketi varsa çevrimdışı; yazılı komut her zaman çevrimdışı.</p>
         <p class="hint" id="petLearn"></p>
         <details class="fold">
           <summary>Nasıl çalışır?</summary>
@@ -116,6 +122,7 @@
           <button class="tool" data-tool="erase"><i data-icon="eraser"></i><span>Sil</span></button>
           <button class="tool" data-tool="home"><i data-icon="home"></i><span>Ev</span></button>
         </div>
+        <p class="hint">Tahmini harita · enkoder/IMU yok, kayma birikebilir. Robotun hareketini gözle kontrol et.</p>
         <p class="hint">İpucu: haritada bir yere basılı tut, robot oraya gitsin.</p>
 
         <div class="route hidden" id="routePanel">
@@ -142,6 +149,7 @@
           <button class="btn" id="btnSaveMap"><i data-icon="save"></i>Kaydet</button>
           <button class="btn" id="btnLoadMap"><i data-icon="upload"></i>Yükle</button>
         </div>
+        <button class="btn block mt8" id="btnRestoreMap"><i data-icon="reset"></i>Son kaydı geri yükle</button>
         <button class="btn quiet block" id="btnPng"><i data-icon="image"></i>Resim olarak kaydet</button>
         </details>
       </div>
@@ -167,11 +175,11 @@
           <button class="btn servo-only" id="btnCenterServo"><i data-icon="crosshair"></i>Ortala</button>
           <button class="btn" id="btnRadarClear"><i data-icon="trash"></i>Temizle</button>
         </div>
-        <p class="hint">Mesafe sensörü robotun önünde sabit. Tarama sırasında robot yavaşça kendi etrafında bir tur döner ve çevresini haritaya çizer.</p>
+        <p class="hint">Mesafe sensörü robotun önünde sabit. Tarama sırasında robot yavaşça kendi etrafında yaklaşık bir tur döner. Enkoder olmadığı için açı ve harita tahminidir.</p>
 
         <div class="us-row"><span>Mesafe sensörü</span><span id="usInfo" class="grow">Robot bağlı değil</span><button class="btn sm" id="btnUsFind">Sensörü ara</button><button class="btn sm" id="btnUsDiag">Teşhis</button></div>
-        <p class="hint" id="usDiagRes"></p>
-        <div class="note hidden" id="sonarlessNote"><b>Sensörsüz mod.</b> Sürüş, harita, “oraya git”, rota, makrolar ve çizgi izleme çalışır. Harita robotun gittiği yoldan çizilir; duvar ve engelleri Harita → <b>Engel</b> aracıyla parmağınla çizebilirsin. Tarama, engelden kaçma, takip ve otomatik keşif sensör gerektirir.</div>
+        <label class="toggle"><input type="checkbox" data-setting="noSonar"><span>Mesafe sensörünü kapat</span></label><p class="hint" id="usDiagRes"></p>
+        <div class="note hidden" id="sonarlessNote"><b>Sensörsüz mod.</b> Yavaş manuel sürüş ve çizgi izleme kullanılabilir. Harita yalnızca tahmini gidilen yolu gösterir. Tarama, haritadan gitme, engelden kaçma, takip ve keşif için mesafe sensörünü aç.</div>
 
         <details class="fold">
           <summary>Ayrıntılar · çizgi sensörü, motorlar, konum</summary>
@@ -229,11 +237,11 @@
 
     <!-- Alt sekmeler -->
     <nav class="tabbar" id="tabbar">
-      <button class="tb active" data-sheet="drive"><i data-icon="gamepad"></i><span>Sür</span></button>
+      <button class="tb active" data-sheet="drive"><i data-icon="gamepad"></i><span>Sürüş</span></button>
       <button class="tb" data-sheet="pet"><i data-icon="heart"></i><span id="tbPetName">Mebo</span></button>
       <button class="tb" data-sheet="map"><i data-icon="route"></i><span>Harita</span></button>
       <button class="tb" data-sheet="auto"><i data-icon="zap"></i><span>Akıllı</span></button>
-      <button class="tb" data-sheet="more"><i data-icon="terminal"></i><span>Diğer</span></button>
+      <button class="tb" data-sheet="more"><i data-icon="terminal"></i><span>Araçlar</span></button>
     </nav>
   </div>
 

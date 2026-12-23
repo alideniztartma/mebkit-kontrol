@@ -21,6 +21,7 @@
       this.lastW = 0;
       this.link = null;
       this.connected = false;
+      this.connecting = false; this.fwVersion = null; this._motionEpoch = 0;
       this.isSim = false;
       this.sim = null;
       this.keys = new Set();
@@ -52,7 +53,7 @@
       this.map = new MK.MapView($('#map'), this);
       this.radar = new MK.Radar($('#radar'));
       this._bindMap();
-      this._restoreMap();
+      // Harita otomatik geri yüklenmez: robotun gerçek konumu bilinmiyor.
       this._bindKeyboard();
       this._renderMacros();
       this._renderSettings();
@@ -62,6 +63,7 @@
       this._bindPet();
 
       setInterval(() => this._ping(), 2000);
+      setInterval(() => this._heartbeat(), 150);
       setInterval(() => { this.teleRate = this.teleCount; this.teleCount = 0; }, 1000);
       setInterval(() => this._autosave(), 15000);
       setInterval(() => this._updateUI(), 80);
@@ -73,6 +75,7 @@
 
     /* ======================= BAĞLANTI ======================= */
     async connect(kind) {
+      if(this.connecting)return;
       if (this.link) await this.disconnect(true);
       let link;
       if (kind === 'ble') {
@@ -92,28 +95,28 @@
         if (!this.sim) this.sim = new MK.Sim();
         link = new MK.SimLink(this.sim);
       }
-      this.link = link;
+      this.link = link;this.connecting=true;
       this._setStatus('connecting', 'Bağlanıyor…');
-      link.on('line', (l) => this._onLine(l));
+      link.on('line', (l) => {if(this.link===link)this._onLine(l)});
       link.on('tx', (l) => this._logTx(l));
-      link.on('open', () => this._onOpen());
-      link.on('lost', () => { this.connected = false; this._setStatus('warn', 'Bağlantı koptu'); this._stopAutomation('Bağlantı koptu'); });
-      link.on('reconnecting', (n) => this._setStatus('connecting', `Yeniden bağlanıyor (${n}/5)…`));
-      link.on('close', () => this._onClose());
-      link.on('error', (e) => this.log('Hata: ' + (e.message || e), 'err'));
+      link.on('open', () => {if(this.link===link)this._onOpen()});
+      link.on('lost', () => { if(this.link!==link)return;this.connected=false;this.emergencyStop(false);this.tele.recv=0;this._setStatus('warn','Bağlantı koptu · robot duruyor'); });
+      link.on('reconnecting', (n) => {if(this.link===link)this._setStatus('connecting', `Yeniden bağlanıyor (${n}/5)…`)});
+      link.on('close', () => {if(this.link===link)this._onClose()});
+      link.on('error', (e) => {if(this.link!==link)return;this.log('Hata: '+(e.message||e),'err');this.emergencyStop(false);if(this.connected){this.connected=false;this._setStatus('warn','Aktarım hatası · DUR');link.disconnect().catch(()=>{})}});
       try {
         await link.connect();
       } catch (e) {
-        this.link = null;
+        if(this.link===link){try{await link.disconnect()}catch(_){}this.link=null;}
         this._setStatus('off', 'Bağlı değil');
         if (e && (e.name === 'NotFoundError' || /cancel/i.test(e.message))) toast('Cihaz seçilmedi.', 'warn');
         else { toast('Bağlanılamadı: ' + (e.message || e), 'err', 6000); this.log('Bağlantı hatası: ' + (e.message || e), 'err'); }
-      }
+      } finally { this.connecting=false; }
     }
     async disconnect(silent) {
       if (!this.link) return;
-      this._stopAutomation();
-      if (this.connected) { this.link.send('S'); await MK.sleep(60); }
+      this.emergencyStop(false);
+      if (this.connected) { this.link.send('S'); await MK.sleep(100); }
       const l = this.link;
       await l.disconnect();
       if (!silent) toast('Bağlantı kesildi.', 'info');
@@ -121,6 +124,8 @@
     _onOpen() {
       this.connected = true;
       this.isSim = this.link.kind === 'sim';
+      this.fwVersion=null;this._frameError=false;this.tele.recv=0;this.tele.l=this.tele.r=0;this.pings.clear();
+      this.emergencyStop(false); // yeni veya yeniden bağlantı eski hareketi devam ettirmez
       const name = this.link.name || this.link.label;
       this._setStatus('on', `${name}`);
       this.log(`${this.link.label} bağlandı: ${name}`, 'sys');
@@ -131,7 +136,7 @@
         this.displayPose = { ...this.pose };
         this.map.centerOn(this.pose.x, this.pose.y);
       }
-      this.tele.recv = performance.now();
+      this.link.send('S');
       this.link.send('I');
       this.sendConfig();
       clearTimeout(this._rxCheck);
@@ -145,23 +150,22 @@
         }, 4500);
       }
       this.link.send(`T ${S.get('telemetryMs')}`);
-      this.link.send(`W ${S.get('watchdogMs')}`);
+      this.link.send(`W ${this._watchdogMs()}`);
       this.mode = 0;
       $('#btnDisconnect').classList.remove('hidden');
       $('#mapEmpty').classList.add('hidden');
       $('#app').classList.remove('offline');
       this._renderUsInfo();
       $$('#btnBle,#btnSerial,#btnSim').forEach((b) => b.classList.toggle('on', b.dataset.kind === this.link.kind));
-      if (this.sheet === 'connect') this.openSheet(null);
+      if (this.sheet === 'connect') this.openSheet(null,true);
     }
     _onClose() {
       this._sonarWarned = false; this._sonarZeroSince = 0;
       this.usPins = undefined; this._echoSeen = false; this.fwVersion = null;
       this.connected = false;
       this.link = null;
-      this.pet.stopAll();
-      this._stopAutomation();
-      this.tele.l = this.tele.r = 0;
+      this.emergencyStop(false);
+      this.tele.recv=0;this.tele.l = this.tele.r = 0;
       this._setStatus('off', 'Bağlı değil');
       this.log('Bağlantı kapandı.', 'sys');
       $('#btnDisconnect').classList.add('hidden');
@@ -174,10 +178,26 @@
     sendConfig() {
       if (!this.connected) return;
       const flags = (S.get('invertM1') ? 1 : 0) | (S.get('invertM2') ? 2 : 0) | (S.get('swapMotors') ? 4 : 0) |
-        (S.get('servoInvert') ? 8 : 0) | (S.get('lineInvert') ? 16 : 0) | (S.get('sonarOnServo') ? 32 : 0);
+        (S.get('lineInvert') ? 16 : 0) | (S.get('noSonar') ? 64 : 0);
       this.link.send(`K ${flags} ${Math.round(S.get('trim'))}`, 'K');
     }
-    send(line, key) { if (this.connected) return this.link.send(line, key); return false; }
+    _watchdogMs(){return clamp(Number(S.get('watchdogMs'))||700,700,1500)}
+    _freshTele(){return this.connected&&this.tele.recv>0&&(performance.now()-this.tele.recv)<Math.max(900,3*S.get('telemetryMs'))}
+    _firmwareSafe(){return this.isSim||(/^MEBKIT\s/.test(this.fwVersion||'')&&parseFloat((this.fwVersion||'').split(' ')[1])>=2)}
+    _canAuto(requireSensor=true){
+      if(!this._freshTele()){toast('Önce bağlantı ve telemetri hazır olmalı.','warn');return false}
+      if(!this._firmwareSafe()){toast('Güvenli otomatik hareket için Arduino yazılımını 2.0’a güncelle.','warn',5000);return false}
+      if(requireSensor&&this._sonarOff()){toast('Bu görev için mesafe sensörü açık ve bağlı olmalı.','warn');return false}
+      return true
+    }
+    send(line,key){
+      if(!this.connected||!this.link||typeof line!=='string'||/[\r\n]/.test(line))return false;
+      const parts=line.trim().split(/\s+/);
+      if(parts[0]==='M'&&(!this._freshTele()||document.hidden||this._frameError))return false;
+      if(parts[0]==='A'&&+parts[1]!==0&&(!this._freshTele()||!this._firmwareSafe()||document.hidden))return false;
+      if(parts[0]==='C'&&!this.isSim&&!this._firmwareSafe())return false;
+      return this.link.send(line,key)
+    }
 
     _setStatus(cls, text) {
       const el = $('#connStatus');
@@ -192,13 +212,14 @@
       switch (p[0]) {
         case 'T': {
           const n = p.slice(1).map(Number);
+          if(n.length<7||n.some(v=>!Number.isFinite(v))||n[0]<0||n[0]>500||n[1]<0||n[1]>7||Math.abs(n[2])>255||Math.abs(n[3])>255||n[5]<0||n[5]>3||n[6]<0||n[6]>1)return;
           const dtMs = n.length >= 8 && n[7] > 0 ? n[7] : now - (this.tele.recv || now);
           this.tele = { dist: n[0] || 0, bits: n[1] || 0, l: n[2] || 0, r: n[3] || 0, servo: isNaN(n[4]) ? 90 : n[4], mode: n[5] || 0, btn: n[6] || 0, recv: now };
           const th0 = this.pose.th;
           this._integrate(this.tele.l, this.tele.r, Math.min(dtMs, 600) / 1000, this.pose, true);
           if (this.scanning && this.scanning.rotate) this._spinScanTele(th0);
           else this._mapSensor();
-          if (this.tele.mode !== this.mode && !this._modePending) { this.mode = this.tele.mode; this._renderMode(); }
+          if (this.tele.mode !== this.mode && !this._modePending) { if(this.tele.mode&&!this.mode){this.send('S');}else{this.mode=this.tele.mode;this._renderMode();} }
           this.teleCount++;
           // sonar hiç yankı vermiyorsa kullanıcıyı bir kez uyar
           if (this.tele.dist > 0) {
@@ -225,7 +246,7 @@
             this.log('Tarama tamamlandı.', 'sys');
           } else {
             const a = Number(p[1]), d = Number(p[2]);
-            const sa = S.get('sonarOnServo') ? a : 90;
+            const sa = 90;
             this.radar.addPoint(this.pose.th + rad(sa - 90), d);
             this.radar.live = { rel: rad(sa - 90), d };
             this._mapRay(sa, d, true);
@@ -257,14 +278,13 @@
           if (p[1] === 'USDIAG') { this._usDiag(p.slice(2).map(Number)); break; }
           this.fwVersion = p.slice(1).join(' ');
           this.log(`Robot yazılımı: ${this.fwVersion}`, 'sys');
-          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 1.4) toast('Robottaki yazılım eski. Mesafe sensörü düzeltmesi ve duygu sesleri için firmware/mebkit_robot.ino dosyasını Arduino’ya yeniden yükle (1.4).', 'warn', 10000);
+          if (/^MEBKIT$/.test(p[1]) && parseFloat(p[2]) < 2) toast('Eski yazılım: manuel sürüş kullanılabilir. Otonom güvenlik için 2.0 yazılımını yükle.', 'warn', 8000);
           break;
         case 'E':
-          if (p[1] === 'BTN') {
-            this.pet.stopAll();
-            if (S.get('petReact')) this.pet.onButton(); else toast('Robot üzerindeki butonla durduruldu.', 'warn');
-            this._stopAutomation();
-            this.mode = 0; this._renderMode();
+          if (p[1] === 'BTN' || p[1] === 'WATCHDOG') {
+            this.emergencyStop(false);
+            if(S.get('petReact'))this.pet.emote('surprised',{move:false,say:false});
+            toast('Robot üzerindeki butonla durduruldu.', 'warn');
           }
           break;
         case 'U':
@@ -310,7 +330,7 @@
     }
     beamAngle(th, servo) { return th + rad(servo - 90); }
     /* Sensör servo üzerinde değilse her zaman ileri bakar */
-    _beamServo() { return S.get('sonarOnServo') ? this.tele.servo : 90; }
+    _beamServo() { return 90; }
 
     /* ======================= HARİTALAMA ======================= */
     _sensorOrigin(pose) {
@@ -335,7 +355,7 @@
           this.grid.ray(o.x, o.y, o.x + dist * Math.cos(a), o.y + dist * Math.sin(a), true, fw, off === 0 ? hw : hw * 0.5);
         }
       } else {
-        const L = dist > 0 ? st.usMaxRange : st.noEchoFree;
+        const L = dist > 0 ? st.usMaxRange : this.isSim ? st.noEchoFree : 0;
         if (L <= 0) return;
         for (const off of strong ? [-4, 0, 4] : [0]) {
           const a = base + rad(off);
@@ -346,7 +366,7 @@
     scan() {
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return Promise.resolve(false); }
       if (this.scanning) return this.scanning.promise;
-      if (this._sonarOff()) { toast('Tarama mesafe sensörü gerektiriyor.', 'warn'); return Promise.resolve(false); }
+      if (!this._canAuto(true)) return Promise.resolve(false);
       if (this.mode !== 0) this.setMode(0);
       this.out = { l: 0, r: 0 };
       this.lastSent = { l: 0, r: 0, t: performance.now() };
@@ -356,7 +376,7 @@
       const timer = setTimeout(() => { if (this.scanning) { this.scanning = null; resolve(false); this.log('Tarama zaman aşımı.', 'err'); } }, 12000);
       this.scanning = { promise, resolve, timer };
       this.pings.clear();
-      if (S.get('sonarOnServo')) { this.send('C 0 180 15'); return promise; }
+      // Servo yok: yalnız robotu döndürerek tahmini 360° tarama.
       // Sensör sabit: robot yavaşça bir tur döner, ölçümler haritaya işlenir
       clearTimeout(timer);
       const pwm = this._spinPwm(0.9);
@@ -399,7 +419,7 @@
     _manualTarget() {
       const st = S.values;
       const turbo = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.gp.turbo;
-      const spd = turbo ? st.turboSpeed : st.driveSpeed;
+      const spd = Math.min(turbo ? st.turboSpeed : st.driveSpeed, this._sonarOff()&&!this.isSim?120:255);
       let x = 0, y = 0, src = 'Klavye';
       if (this.joyVec.active) { x = this.joyVec.x; y = this.joyVec.y; src = 'Joystick'; }
       else if (this.gp.active) { x = this.gp.x; y = this.gp.y; src = 'Oyun kolu'; }
@@ -426,12 +446,11 @@
     _applyBrake(t) {
       const st = S.values;
       this.brakeActive = false;
-      if (!st.autoBrake) return t;
+      if (!st.autoBrake||this._sonarOff()) return t;
       const d = this.tele.dist;
       if (d > 0 && d < st.brakeDist && Math.abs(this._beamServo() - 90) < 25 && t.l + t.r > 0) {
-        const avg = (t.l + t.r) / 2;
         this.brakeActive = true;
-        return { l: t.l - avg, r: t.r - avg };
+        return { l: 0, r: 0 };
       }
       return t;
     }
@@ -441,23 +460,28 @@
       const now = performance.now();
       const changed = l !== this.lastSent.l || r !== this.lastSent.r;
       const since = now - this.lastSent.t;
-      if ((changed && since > 45) || ((l || r) && since > 220)) {
+      if((l||r)&&(!this._freshTele()||this._frameError||document.hidden))return;
+      if(this._sonarOff()&&!this.isSim){l=clamp(l,-120,120);r=clamp(r,-120,120)}
+      if ((changed && since > 45) || ((l || r) && since > 180)) {
         if (this.send(`M ${l} ${r}`, 'M')) {
           if (this.recording && changed) this.recording.events.push([now - this.recording.t0, l, r]);
           this.lastSent = { l, r, t: now };
         }
       }
     }
-    emergencyStop() {
-      this.pet.stopAll();
-      if (this.voice.task) { this.voice.task = null; this.override = null; }
+    emergencyStop(show=true) {
+      this._motionEpoch++;
+      if(this.keys)this.keys.clear();this._renderKeys();
+      this.joyVec={x:0,y:0,active:false};this._joySuppressed=!!(this.joystick&&this.joystick.active);
+      this._gpSuppressed=true;this.gp.active=false;
+      if(this.pet)this.pet.stopAll();
+      if(this.voice){this.voice.task=null;if(typeof this.voice.cancelListen==='function')this.voice.cancelListen()}
       this._stopAutomation();
-      this.out = { l: 0, r: 0 };
-      if (this.mode !== 0) { this.mode = 0; this._renderMode(); }
+      this.override=null;if(this.recording)this.recording.events.push([performance.now()-this.recording.t0,0,0]);this.out={l:0,r:0};
+      this.mode=0;this._renderMode();this._modePending=false;
       this.send('S');
-      this.lastSent = { l: 0, r: 0, t: performance.now() };
-      const b = $('#btnStop');
-      b.animate([{ boxShadow: '0 0 0 0 rgba(255,77,109,.8)' }, { boxShadow: '0 0 0 18px rgba(255,77,109,0)' }], { duration: 500 });
+      this.lastSent={l:0,r:0,t:performance.now()};
+      const b=$('#btnStop');if(show&&b&&b.animate)b.animate([{boxShadow:'0 0 0 0 rgba(255,77,109,.8)'},{boxShadow:'0 0 0 18px rgba(255,77,109,0)'}],{duration:500});
     }
     horn() {
       const st = S.values;
@@ -491,27 +515,25 @@
     }
     setMode(m) {
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
+      if(m!==0&&!this._canAuto(m!==1))return false;
       if ((m === 2 || m === 3) && this._sonarOff()) { toast(`${MODE_NAMES[m]} modu mesafe sensörü gerektiriyor. Sensörsüz kullanılabilen otonom mod: Çizgi izle.`, 'warn', 6000); return; }
-      if (m !== 0) this._stopAutomation();
+      if (m !== 0) {this.emergencyStop(false);}
       this.mode = m;
       this.out = { l: 0, r: 0 };
       this.lastSent = { l: 0, r: 0, t: performance.now() };
       this._modePending = true;
       setTimeout(() => (this._modePending = false), 400);
-      this.send(`A ${m} ${S.get('modeSpeed')}`);
+      this.send(`A ${m} ${Math.min(S.get('modeSpeed'),this._sonarOff()?120:255)}`,'A');
       this._renderMode();
       if (m) toast(`${MODE_NAMES[m]} modu robotta çalışıyor. Durdurmak için Boşluk veya 1.`, 'info');
     }
-    setServo(a) {
-      a = clamp(Math.round(a / 5) * 5, 0, 180);
-      $('#servo').value = a;
-      $('#servoVal').textContent = a + '°';
-      this.send(`V ${a}`, 'V');
+    setServo(a) { // sabit HC-SR04, servo yok
+      $('#servo').value=90;$('#servoVal').textContent='Sabit';
     }
-
     /* ======================= NAVİGASYON ======================= */
     goTo(x, y, opts = {}) {
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return false; }
+      if(!this._canAuto(true))return false;
       if (this.mode !== 0) this.setMode(0);
       if (this.playing) this.stopMacro();
       const path = this.grid.plan(this.pose.x, this.pose.y, x, y, S.get('robotRadius'));
@@ -525,7 +547,7 @@
         phase: 'turn', replans: 0, lastCheck: performance.now(), started: performance.now(),
         onArrive: opts.onArrive, onFail: opts.onFail, wpIndex: opts.wpIndex,
       };
-      if (S.get('sonarOnServo') && Math.abs(this.tele.servo - 90) > 4) this.setServo(90);
+
       return true;
     }
     _replan(reason) {
@@ -602,6 +624,7 @@
       this.goTo(this.home.x, this.home.y, { kind: 'home', title: 'Eve dönülüyor' });
     }
     runRoute() {
+      if(!this._canAuto(true))return;
       if (!this.waypoints.length) { toast('Önce haritaya rota noktaları ekle (Rota aracı).', 'warn'); return; }
       this._stopAutomation();
       this.route = { i: 0 };
@@ -628,7 +651,7 @@
     async explore() {
       if (this.exploring) { this._stopAutomation('Keşif durduruldu.'); return; }
       if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
-      if (this._sonarOff()) { toast('Otomatik keşif mesafe sensörü gerektiriyor. Sensör çalışmadığı için kullanılamıyor.', 'warn', 6000); return; }
+      if(!this._canAuto(true))return;
       this._stopAutomation();
       this.exploring = true;
       this.failedTargets = [];
@@ -708,7 +731,7 @@
       this._renderMacros();
     }
     playMacro(i) {
-      if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
+      if(!this._canAuto(true)||!this.macros[i])return;
       this._stopAutomation();
       if (this.mode !== 0) this.setMode(0);
       this.playing = { i, t0: performance.now(), m: this.macros[i] };
@@ -822,6 +845,7 @@
 
     /* ======================= ANA DÖNGÜ ======================= */
     _frame(now) {
+      try{
       const dt = Math.min(0.1, (now - this._last) / 1000);
       this._last = now;
       this._pollGamepad();
@@ -832,7 +856,10 @@
         this.pet.userInput();
         if (this.voice.task) { this.voice.task = null; this.override = null; }
       }
-      if (this.connected) {
+      if(this.connected&&!this._freshTele()){
+        if(this.tele.recv&&(!this._staleStopped)){this._staleStopped=true;this.emergencyStop(false);this._setStatus('warn','Telemetri kesildi · DUR')}
+      }else this._staleStopped=false;
+      if (this.connected&&!document.hidden&&!this._frameError&&this._freshTele()) {
         let target = null;
         let smooth = false;
         if (this.override) target = this._overrideStep();
@@ -848,10 +875,10 @@
           else if (this.nav) target = this._navStep();
           else if (this.exploring) target = { l: 0, r: 0 };
           else if (this.mode === 0) {
-            const pt = drv ? null : this.pet.drive();
-            if (pt) target = this._applyBrake(pt);
+            const pt = drv || !this._firmwareSafe() || this._sonarOff() ? null : this.pet.drive();
+            if (pt) target = pt;
             else {
-              target = this._applyBrake(this._manualTarget());
+              target = this._manualTarget();
               smooth = S.get('smooth');
             }
           } else if (this._hasDriveInput()) {
@@ -859,6 +886,7 @@
           }
         }
         if (target) {
+          target=this._applyBrake(target);if(this.brakeActive){this.out={l:0,r:0};smooth=false;}
           if (smooth) {
             const step = S.get('accel') * dt;
             const app = (cur, tgt) => {
@@ -876,25 +904,30 @@
       this.radar.heading = this.displayPose.th;
       this.radar.wheels = { l: this.connected ? this.tele.l : 0, r: this.connected ? this.tele.r : 0 };
       this.radar.draw();
-      requestAnimationFrame((t) => this._frame(t));
+      }catch(e){if(!this._frameError){this._frameError=true;this.log('Güvenlik duruşu: '+(e.message||e),'err');this.emergencyStop(false)}}
+      finally { requestAnimationFrame((t)=>this._frame(t)) }
     }
+    _heartbeat(){if(this.connected&&!document.hidden&&!this._frameError&&this._freshTele()&&this.mode!==0&&this._firmwareSafe()){
+        this.send('P 0','heartbeat');
+      }}
     _ping() {
-      if (!this.connected || this.scanning) return;
+      if (!this.connected || this.scanning || document.hidden) return;
       const id = ++this.pingId % 10000;
       this.pings.set(id, performance.now());
       if (this.pings.size > 10) this.pings.delete(this.pings.keys().next().value);
-      this.send(`P ${id}`);
+      this.send(`P ${id}`,'ping');
       if (!this.scanning && performance.now() - this.tele.recv > 2500 && this.link && this.link.connected) this._setStatus('warn', 'Robottan veri gelmiyor');
       else if (this.link && this.link.connected) this._setStatus('on', this.link.name || this.link.label);
     }
     _pollGamepad() {
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
       const gp = [...pads].find((p) => p && p.connected);
-      if (!gp) { this.gp.active = false; return; }
+      if (!gp) { this.gp.active = false;this._gpSuppressed=false; return; }
       const dz = (v) => (Math.abs(v) < 0.14 ? 0 : v);
       this.gp.x = dz(gp.axes[0] || 0);
       this.gp.y = -dz(gp.axes[1] || 0);
-      this.gp.active = this.gp.x !== 0 || this.gp.y !== 0;
+      if(!this.gp.x&&!this.gp.y)this._gpSuppressed=false;
+      this.gp.active = !this._gpSuppressed&&(this.gp.x !== 0 || this.gp.y !== 0);
       const btn = (i) => gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.5);
       this.gp.turbo = btn(7);
       const edge = (i) => btn(i) && !this.gp.prev[i];
@@ -939,19 +972,20 @@
       $('#servo').oninput = (e) => this.setServo(+e.target.value);
       $$('.mode').forEach((b) => (b.onclick = () => this.setMode(+b.dataset.mode)));
 
-      const joy = new MK.Joystick($('#joy'));
-      joy.on('change', (x, y) => { this.joyVec = { x, y, active: joy.active }; });
+      const joy = this.joystick = new MK.Joystick($('#joy'));
+      joy.on('change',(x,y)=>{if(!joy.active)this._joySuppressed=false;
+        if(this._joySuppressed)return;this.joyVec={x,y,active:joy.active};});
 
       // ayar bağlı kontroller
       $$('[data-setting]').forEach((el) => this._bindSettingEl(el));
       S.on('change', (k) => {
         $$('[data-setting]').forEach((el) => { if (el.dataset.setting === k || k === '*') this._syncSettingEl(el); });
         if (k === 'driveSpeed' || k === '*') { $('#speed').value = S.get('driveSpeed'); $('#speedVal').textContent = S.get('driveSpeed'); }
-        if (['invertM1', 'invertM2', 'swapMotors', 'servoInvert', 'lineInvert', 'sonarOnServo', 'trim', '*'].includes(k)) this.sendConfig();
+        if (['invertM1','invertM2','swapMotors','lineInvert','noSonar','trim','*'].includes(k)){this.emergencyStop(false);this.sendConfig()}
         if (k === 'sonarOnServo' || k === '*') this._renderSensorMode();
         if (k === 'noSonar' || k === '*') this._renderUsInfo();
         if ((k === 'telemetryMs' || k === '*') && this.connected) this.send(`T ${S.get('telemetryMs')}`);
-        if ((k === 'watchdogMs' || k === '*') && this.connected) this.send(`W ${S.get('watchdogMs')}`);
+        if ((k === 'watchdogMs' || k === '*') && this.connected) this.send(`W ${this._watchdogMs()}`);
         if (k === 'modeSpeed' && this.connected && this.mode) this.send(`A ${this.mode} ${S.get('modeSpeed')}`, 'A');
         if (k === 'cellSize') { this.grid = new MK.Grid(S.get('cellSize')); toast('Hücre boyutu değişti, harita sıfırlandı.', 'info'); }
         if (k !== '*' && this._settingsOpen) this._syncSettingsModal(k);
@@ -994,7 +1028,8 @@
         const v = $('#cmdInput').value.trim();
         if (!v) return;
         if (!this.connected) { toast('Önce robota bağlan.', 'warn'); return; }
-        this.send(v);
+        if(/^[SIKDQ](?: |$)/.test(v))this.emergencyStop(false);
+        if(!this.send(v))toast('Komut gönderilemedi; bağlantı ve güvenlik durumunu kontrol et.','warn');
         $('#cmdInput').value = '';
       };
 
@@ -1009,6 +1044,7 @@
       $('#btnClearMap').onclick = () => { if (confirm('Harita, iz ve rota silinsin mi?')) this.clearMap(); };
       $('#btnSaveMap').onclick = () => this.saveMapFile();
       $('#btnLoadMap').onclick = () => this.loadMapFile();
+      if($('#btnRestoreMap'))$('#btnRestoreMap').onclick=()=>this._restoreMap(true);
       $('#btnPng').onclick = async () => { const b = await this.map.toPNG(); MK.download(`mebkit-harita-${this._stamp()}.png`, b); };
       $('#btnRunRoute').onclick = () => this.runRoute();
       $('#chkPatrol').onchange = (e) => { this.patrol = e.target.checked; };
@@ -1023,7 +1059,7 @@
     _usDiag([i7, i8, a, b]) {
       let msg, kind = 'err';
       if (a > 0) { msg = `Sensör çalışıyor (TRIG D8, ECHO D7): ölçülen ${Math.round(a / 58)} cm. “Sensörü ara”ya bas.`; kind = 'ok'; }
-      else if (b > 0) { msg = `Sensör çalışıyor ama Trig ile Echo kabloları ters takılı (ölçülen ${Math.round(b / 58)} cm). Yazılım bunu idare eder: “Sensörü ara”ya bas.`; kind = 'ok'; }
+      else if (b > 0) { msg = `Trig/Echo kabloları ters olabilir (ölçülen ${Math.round(b / 58)} cm). Gücü kapatıp TRIG D8/ECHO D7 olarak düzelt.`; kind = 'ok'; }
       else if (i7 || i8) msg = `Echo hattı sürekli açık (D7=${i7}, D8=${i8}). Genelde GND kablosu takılı değildir ya da sensör arızalıdır.`;
       else msg = 'Sensörden hiç cevap yok. En olası sebepler: 5V veya GND kablosu takılı değil / yanlış pinde, kablolar ULTRASONIC soketinde değil ya da sensör arızalı. Elinde başka HC-SR04 varsa onu dene.';
       this.log(`Ultrasonik teşhis: D7=${i7} D8=${i8} t8e7=${a}µs t7e8=${b}µs → ${msg}`, kind === 'ok' ? 'sys' : 'err');
@@ -1042,7 +1078,7 @@
       el.innerHTML = !this.connected ? 'Robot bağlı değil' : S.get('noSonar') ? 'Kapalı (ayarlardan)' : u === false ? '<b class="bad">Bulunamadı</b>' : u ? `Bulundu · TRIG <b>${pin(u.trig)}</b> · ECHO <b>${pin(u.echo)}</b>` : 'Bilinmiyor (eski robot yazılımı?)';
     }
     _renderSensorMode() {
-      const onServo = S.get('sonarOnServo');
+      const onServo = false;
       $$('.servo-only').forEach((e) => e.classList.toggle('hidden', !onServo));
       const sb = $('#btnScan span');
       if (sb) sb.textContent = onServo ? 'Çevreyi tara' : 'Tara (360°)';
@@ -1056,20 +1092,22 @@
       nm.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nm.blur(); });
       $('#btnPet').onclick = () => p.pet();
       $('#petFaceWrap').onclick = () => p.pet();
-      $('#btnAlive').onclick = () => p.setAlive(!p.alive);
+      $('#btnAlive').onclick = () => {if(!p.alive&&this.connected&&!this._canAuto(true))return;p.setAlive(!p.alive)};
       $$('.mic').forEach((b) => (b.onclick = () => this.voice.listen()));
+      const txt=$('#voiceText'),btn=$('#voiceSend');
+      if(txt&&btn){const submit=()=>{const v=txt.value.trim();if(v){this.voice.handle([v]);txt.value=''}};btn.onclick=submit;
+      txt.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submit()}})}
       const g = $('#emoGrid');
       g.innerHTML = Object.entries(MK.PET_EMO).map(([k, e]) => `<button class="emo" data-emo="${k}"><span>${e.icon}</span><small>${e.name}</small></button>`).join('');
       g.onclick = (e) => { const b = e.target.closest('[data-emo]'); if (b) p.emote(b.dataset.emo); };
       p._renderStats();
     }
-    openSheet(name) {
+    openSheet(name,keep=false) {
       this.sheet = name || null;
       $$('.sheet').forEach((sh) => sh.classList.toggle('open', sh.id === 'sheet-' + name));
       $$('.tb[data-sheet]').forEach((b) => b.classList.toggle('active', b.dataset.sheet === (name || 'drive')));
       $('#app').classList.toggle('sheet-open', !!name);
-      this.keys.clear();
-      if (this.joyVec) this.joyVec = { x: 0, y: 0, active: false };
+      if(!keep)this.emergencyStop(false);
     }
     _bindSettingEl(el) {
       const k = el.dataset.setting;
@@ -1199,7 +1237,7 @@
       $('#' + id).classList.remove('hidden');
       this._settingsOpen = id === 'settingsModal';
       if (this._settingsOpen) this._renderSettings();
-      this.keys.clear();
+      this.emergencyStop(false);
     }
     _closeModals() { $$('.modal').forEach((m) => m.classList.add('hidden')); this._settingsOpen = false; }
 
@@ -1305,7 +1343,7 @@
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (driveCodes.has(e.code)) {
           e.preventDefault();
-          this.keys.add(e.code);
+          if(!e.repeat||this.keys.has(e.code))this.keys.add(e.code);
           this._renderKeys();
           return;
         }
@@ -1316,8 +1354,7 @@
           case 'KeyV': this.voice.listen(); break;
           case 'KeyL': this.pet.pet(); break;
           case 'KeyR': this.scan(); break;
-          case 'KeyQ': this.setServo((+$('#servo').value) + 15); break;
-          case 'KeyE': this.setServo((+$('#servo').value) - 15); break;
+          case 'KeyQ': case 'KeyE': break; // servo yok
           case 'KeyZ': S.set('driveSpeed', clamp(S.get('driveSpeed') - 10, 60, 255)); break;
           case 'KeyX': S.set('driveSpeed', clamp(S.get('driveSpeed') + 10, 60, 255)); break;
           case 'KeyF': this._setFollow(!this.map.follow); break;
@@ -1335,8 +1372,9 @@
       window.addEventListener('keyup', (e) => {
         if (this.keys.delete(e.code)) this._renderKeys();
       });
-      window.addEventListener('blur', () => { this.keys.clear(); this._renderKeys(); });
-      document.addEventListener('visibilitychange', () => { if (document.hidden) { this.keys.clear(); this._renderKeys(); } });
+      window.addEventListener('blur',()=>this.emergencyStop(false));
+      window.addEventListener('pagehide',()=>this.emergencyStop(false));
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)this.emergencyStop(false)});
     }
 
     /* ======================= HARİTA KAYIT ======================= */
@@ -1370,17 +1408,18 @@
       };
     }
     _applyMapData(d) {
-      if (!d || !d.grid) throw new Error('Geçersiz harita dosyası');
-      this.grid = new MK.Grid(d.grid.cell || S.get('cellSize'));
-      this.grid.load(d.grid);
-      if (d.grid.cell && d.grid.cell !== S.get('cellSize')) S.set('cellSize', d.grid.cell);
-      this.pose = d.pose || this.pose;
-      this.home = d.home || { x: 0, y: 0 };
-      this.waypoints = d.waypoints || [];
-      this.trail = d.trail || [];
-      this.odometer = d.odometer || 0;
-      this.displayPose = { ...this.pose };
-      this._renderRoute();
+      if(!d||!d.grid||!Array.isArray(d.grid.cells)||d.grid.cells.length>100000)throw new Error('Geçersiz harita dosyası');
+      const cell=Number(d.grid.cell);const point=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.x)<=30000&&Math.abs(p.y)<=30000;
+      if(!Number.isFinite(cell)||cell<2||cell>20||!d.grid.cells.every(a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite)&&Number.isInteger(a[0])&&Number.isInteger(a[1])&&Math.abs(a[0])<=10000&&Math.abs(a[1])<=10000&&Math.abs(a[2])<=10))throw new Error('Harita ölçüleri geçersiz');
+      if(d.pose&&(!point(d.pose)||!Number.isFinite(d.pose.th)||Math.abs(d.pose.th)>Math.PI*4))throw new Error('Robot konumu geçersiz');
+      const waypoints=d.waypoints||[],trail=d.trail||[];
+      if(!Array.isArray(waypoints)||waypoints.length>500||!waypoints.every(point)||!Array.isArray(trail)||trail.length>20000||!trail.every(a=>Array.isArray(a)&&a.length===2&&a.every(v=>Number.isFinite(v)&&Math.abs(v)<=30000))||d.home&&!point(d.home))throw new Error('Harita rotası geçersiz');
+      this.emergencyStop(false);
+      if(cell!==S.get('cellSize'))S.set('cellSize',cell);
+      this.grid=new MK.Grid(cell);this.grid.load(d.grid);
+      this.pose=d.pose||this.pose;this.home=d.home||{x:0,y:0};this.waypoints=waypoints;this.trail=trail;
+      this.odometer=Number.isFinite(d.odometer)&&d.odometer>=0?d.odometer:0;
+      this.displayPose={...this.pose};this._renderRoute();
     }
     saveMapFile() { MK.download(`mebkit-harita-${this._stamp()}.json`, JSON.stringify(this._mapData())); toast('Harita kaydedildi.', 'ok'); }
     async loadMapFile() {
@@ -1395,19 +1434,22 @@
       } catch (e) { toast('Harita yüklenemedi: ' + e.message, 'err'); }
     }
     _autosave(force) {
+      if(!this.grid.cells.size&&!this.trail.length)return;
       if (!force && this._savedVersion === this.grid.version && this._savedTrail === this.trail.length) return;
       this._savedVersion = this.grid.version;
       this._savedTrail = this.trail.length;
       try { localStorage.setItem(MAP_KEY, JSON.stringify(this._mapData())); } catch (e) { /* kota dolu olabilir */ }
     }
-    _restoreMap() {
+    _restoreMap(explicit=false) {
+      if(!explicit)return;
       try {
         const raw = localStorage.getItem(MAP_KEY);
-        if (!raw) return;
+        if (!raw) {toast('Kayıtlı harita yok.','info');return;}
         const d = JSON.parse(raw);
         if (!d.grid || !d.grid.cells.length) return;
         this._applyMapData(d);
-        this.log('Önceki oturumun haritası geri yüklendi.', 'sys');
+        if(this.isSim&&this.sim)this.sim.pose={...this.pose};
+        this.map.fitAll();toast('Harita geri yüklendi. Robotu doğru konuma yerleştir.','info',5000);this.log('Önceki oturumun haritası geri yüklendi.', 'sys');
       } catch (e) { /* yok say */ }
     }
     _stamp() { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`; }

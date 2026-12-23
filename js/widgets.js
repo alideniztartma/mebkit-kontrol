@@ -159,13 +159,13 @@
     for (const ex of [-1.3, 1.3]) {
       c.fillStyle = '#c9ced6';
       rr(c, ex - 0.8, -1.75, 1.6, 1.25, 0.25); c.fill();                // gümüş silindirler
-      c.fillStyle = o.eye || 'rgba(212,255,58,0.95)';
+      c.fillStyle = o.eye || 'rgba(212,255,142,0.95)';
       c.fillRect(ex - 0.55, -1.85, 1.1, 0.22);
     }
     c.restore();
 
     // yön oku
-    c.fillStyle = o.accent || '#d4ff3a';
+    c.fillStyle = o.accent || '#d4ff8e';
     c.beginPath(); c.moveTo(0, -20.6); c.lineTo(-1.5, -18.6); c.lineTo(1.5, -18.6); c.closePath(); c.fill();
     c.restore();
   }
@@ -255,15 +255,15 @@
       const rel = this.live.rel || 0;
       const L = this.live.d > 0 ? (Math.min(this.live.d, this.range) / this.range) * R : R;
       const g = c.createRadialGradient(cx, cy, 0, cx, cy, L);
-      g.addColorStop(0, 'rgba(212,255,58,0.35)');
-      g.addColorStop(1, 'rgba(212,255,58,0.04)');
+      g.addColorStop(0, 'rgba(212,255,142,0.35)');
+      g.addColorStop(1, 'rgba(212,255,142,0.04)');
       c.fillStyle = g;
       c.beginPath(); c.moveTo(cx, cy);
       const half = rad(8);
       c.arc(cx, cy, L, -Math.PI / 2 - rel - half, -Math.PI / 2 - rel + half);
       c.closePath(); c.fill();
       if (this.live.d > 0) {
-        c.fillStyle = '#d4ff3a';
+        c.fillStyle = '#d4ff8e';
         c.beginPath(); c.arc(cx - L * Math.sin(rel), cy - L * Math.cos(rel), 4, 0, Math.PI * 2); c.fill();
         c.font = '600 11px ui-monospace, monospace';
         c.textAlign = 'center';
@@ -311,11 +311,20 @@
       this.el = el;
       this.knob = el.querySelector('.knob');
       this.x = 0; this.y = 0; this.active = false;
-      el.addEventListener('pointerdown', (e) => { el.setPointerCapture(e.pointerId); this.active = true; this._move(e); });
-      el.addEventListener('pointermove', (e) => { if (this.active) this._move(e); });
-      const end = () => { this.active = false; this.x = 0; this.y = 0; this._render(); this.emit('change', 0, 0); };
+      this.pointer = null;
+      el.addEventListener('pointerdown', (e) => {
+        if (this.pointer !== null || e.button !== 0) return;
+        this.pointer = e.pointerId; el.setPointerCapture(e.pointerId); this.active = true; this._move(e);
+      });
+      el.addEventListener('pointermove', (e) => { if (this.active && e.pointerId === this.pointer) this._move(e); });
+      const end = (e) => {
+        if (!this.active || (e && e.pointerId !== undefined && e.pointerId !== this.pointer)) return;
+        this.pointer = null; this.active = false; this.x = 0; this.y = 0; this._render(); this.emit('change', 0, 0);
+      };
       el.addEventListener('pointerup', end);
       el.addEventListener('pointercancel', end);
+      el.addEventListener('lostpointercapture', end);
+      window.addEventListener('blur', () => end());
     }
     _move(e) {
       const r = this.el.getBoundingClientRect();

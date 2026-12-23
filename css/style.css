@@ -357,3 +357,113 @@ details.fold[open] > summary::after { content: '−'; }
 details.fold[open] { padding-bottom: 14px; }
 details.fold .label:first-child { margin-top: 4px; }
 .label.first { margin-top: 0; }
+
+/* Mebo — sakin, dokunmatik kontrol yüzeyi. Acil dur her bağlı görünümde erişilebilir. */
+:root {
+  --bg:#101417;--surface:#171d21;--raised:#21292e;--glass:rgba(24,31,36,.93);
+  --line:rgba(225,242,235,.10);--line-2:rgba(225,242,235,.20);--text:#edf3ee;
+  --muted:#a6b4b8;--dim:#7a898e;--accent:#d4ff8e;--accent-ink:#142114;
+  --danger:#ed5660;--tab-h:70px;--r:18px;
+}
+button:focus-visible,input:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.brand {display:flex;align-items:center;gap:7px;white-space:nowrap;pointer-events:none}
+.brand>b {font-size:24px;letter-spacing:-1.7px;font-weight:850;line-height:1}
+.brand>b span {color:var(--accent)}
+.brand-mark {display:flex;justify-content:center;align-items:center;gap:3px;width:30px;height:25px;border:1px solid #46534b;border-radius:9px;background:#202c24}
+.brand-mark i {display:block;width:4px;height:10px;border-radius:3px;background:var(--accent)}
+.hud {gap:8px}
+.hud .chip {height:38px;padding:0 11px}
+.hud .mode {display:inline-flex;align-items:center;gap:5px;height:38px;padding:0 10px;border-radius:999px;background:var(--glass)}
+.hud .ibtn {flex:none;width:44px;height:44px;border-radius:15px}
+.status {color:var(--muted);min-width:0;text-align:left}
+.status.on {color:var(--text)}
+.status.on .dot {box-shadow:0 0 0 3px #d4ff8e20}
+.stop-global {display:inline-flex;gap:6px;align-items:center;justify-content:center;background:var(--danger);color:#190c0e;font-weight:850;font-size:13px;height:44px;padding:0 12px;border-radius:15px;border:1px solid #ff7b80;flex:none;box-shadow:0 4px 0 #9d323c}
+.stop-global span {width:12px;height:12px;background:currentColor;border-radius:3px}
+.stop-global:active {transform:translateY(3px);box-shadow:none}
+.app.offline .stop-global {display:none}
+.btn {height:48px;border-radius:15px}
+.btn.sm {height:36px;border-radius:11px}
+.btn.primary {font-weight:750}
+.btn:hover:not(.primary) {background:#2a353b}
+.sheet {background:var(--surface);border-radius:26px 26px 0 0;box-shadow:0 -12px 55px #07101466}
+.sheet-head {padding:16px 14px 6px 20px}
+.sheet-head h2 {font-size:20px;letter-spacing:-.5px}
+.sheet-body {padding:8px 20px 24px}
+.row-btn {padding:16px;border-radius:18px}
+.row-btn .ic {width:42px;height:42px;padding:11px;color:var(--accent);border-radius:13px;background:#14211e}
+.label {color:var(--muted);font-size:11px}
+.tabbar {background:#141a1e;padding:5px 8px calc(var(--sab) + 5px)}
+.tb {border-radius:17px;gap:4px;font-size:11px;min-width:0}
+.tb span {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb.active {background:#27352a;color:var(--accent)}
+.tb.active .ic {color:var(--accent)}
+.drive {gap:10px;align-items:center;padding:0 14px}
+.joy {width:clamp(130px,43vw,164px);height:clamp(130px,43vw,164px);background:radial-gradient(circle,#2a3536 0 16%,#1a2428 17% 42%,#344046 42.5% 43%,#151f24 44% 100%);border:2px solid #45545b;box-shadow:0 9px 25px #0005,inset 0 0 20px #0004}
+.joy .knob {width:58px;height:58px;margin:-29px;background:linear-gradient(145deg,#eaf6dc,#becbb9);box-shadow:0 4px 12px #0008;border:1px solid #fff5}
+.joy.active .knob {background:var(--accent)}
+.joy-arrow {position:absolute;color:#9dafae;font-size:11px;pointer-events:none}
+.joy-arrow.n {top:8px;left:50%;transform:translateX(-50%)}.joy-arrow.s {bottom:8px;left:50%;transform:translateX(-50%)}
+.joy-arrow.w {left:9px;top:50%;transform:translateY(-50%)}.joy-arrow.e {right:9px;top:50%;transform:translateY(-50%)}
+.drive-btns {gap:9px;align-self:center}
+.round {width:52px;height:52px;background:var(--surface);border-radius:18px;box-shadow:0 4px 0 #0a101355}
+.speed {height:44px;border-radius:15px;background:var(--glass);box-shadow:0 4px 16px #0003}
+#mapEmpty {top:50%;transform:translateY(-51%);border-radius:28px;max-width:370px;padding:24px;gap:12px;box-shadow:0 20px 70px #0006;background:radial-gradient(ellipse at 50% 0%,#2c4036 0%,var(--surface) 54%)}
+.hero-bot {width:124px;height:124px;margin:0 auto;display:block}
+.empty-kicker {display:flex;align-items:center;gap:6px;justify-content:center;font-size:10px;letter-spacing:1.5px;font-weight:750;color:var(--accent)}
+.empty-kicker span {height:6px;width:6px;border-radius:50%;background:var(--accent)}
+#mapEmpty .empty-title {font-size:25px;letter-spacing:-.8px;font-weight:800}
+#mapEmpty p {font-size:14px}
+.pet-face {height:210px;border-radius:25px;border:1px solid #4e6253;overflow:hidden;box-shadow:0 8px 22px #0005}
+.face-tip {text-align:center;font-size:12px;color:var(--muted);margin:9px 0 12px}
+.face-tip span {color:var(--accent)}
+.pet-stats {padding:13px;border:1px solid var(--line);background:var(--raised);border-radius:16px}
+.pbar {background:#12191b}
+.emo-grid {gap:8px}
+.emo {min-height:62px;border-radius:15px}
+.emo small {font-size:11px}
+.note {border-color:#d4ff8e55;background:#d4ff8e0b}
+@media (max-width:899px) {
+  .hud {display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:6px;align-items:center;top:calc(var(--sat) + 10px);left:12px;right:12px}
+  .hud .brand {grid-row:1;grid-column:1}
+  .hud .status {grid-row:1;grid-column:2;max-width:140px}
+  .hud .stop-global {grid-row:1;grid-column:3}
+  .hud #btnSettings {grid-row:1;grid-column:4}
+  .hud .dist {grid-row:2;grid-column:1;justify-self:start}
+  .hud .mode {grid-row:2;grid-column:2/5;justify-self:start}
+  .hud .grow {display:none}
+  .map-ctrl,.task,.warn {top:calc(var(--sat) + 109px)}
+  .task:not(.hidden) ~ .map-ctrl {top:calc(var(--sat) + 170px)}
+  .sheet {max-height:min(69dvh,660px);max-height:min(69vh,660px)}
+  .toasts {top:calc(var(--sat) + 105px)}
+}
+@media (max-width:370px) {
+  .brand>b {font-size:21px}.brand-mark {width:24px;height:22px}
+  .hud .status {max-width:109px;font-size:12px;padding:0 8px}
+  .stop-global {padding:0 9px}
+  .sheet-body {padding:8px 14px 20px}
+  .btn {font-size:13px;padding:0 10px}
+}
+@media (max-height:650px) {
+  .hero-bot {height:82px;width:82px}
+  #mapEmpty {padding:18px;gap:8px}
+  .pet-face {height:175px}
+}
+@media (min-width:900px) {
+  .hud .brand {margin-right:10px}
+  .sheet {border-radius:24px}
+  .drive-btns {bottom:24px}
+  .tabbar {padding:5px;width:auto;max-width:420px;height:64px}
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
+@media (max-width:350px) {
+  .hud .brand-mark {display:none}
+  .hud .brand {gap:0}
+}
+.joy-arrow {font-size:0;width:0;height:0;border:4px solid transparent}
+.joy-arrow.n {border-top:0;border-bottom-color:#9dafae}
+.joy-arrow.s {border-bottom:0;border-top-color:#9dafae}
+.joy-arrow.e {border-right:0;border-left-color:#9dafae}
+.joy-arrow.w {border-left:0;border-right-color:#9dafae}
